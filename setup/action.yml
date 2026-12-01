@@ -47,8 +47,10 @@ runs:
         # three attempts; 404 is returned at once because the asset is not going
         # to appear. The status is read from -w rather than from `curl -f`
         # so a caller can tell a missing asset from a failed download.
-        # Authorization is dropped by curl on a redirect to another host, so
-        # the token never reaches the asset CDN.
+        # Asset downloads pass -L because GitHub redirects them to its CDN;
+        # curl drops Authorization on a redirect to another host, so the token
+        # never reaches it. The releases/latest lookup does not follow the
+        # redirect, since its Location is the answer.
         auth=()
         if [ -n "${GITHUB_TOKEN}" ]; then
           auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
@@ -102,7 +104,7 @@ runs:
         # A 404 means the release has no such asset; any other final status is
         # a failed download of an asset that may well exist.
         fetch() {
-          request "$1" "$2"
+          request "$1" "$2" -L
           case "${status}" in
             200) ;;
             404)
