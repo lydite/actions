@@ -19,6 +19,10 @@ inputs:
     description: the release to install, e.g. 0.1.0 or v0.1.0; `latest` resolves the newest
     required: false
     default: latest
+  github-token:
+    description: token sent with the release requests so they use the authenticated rate limit; empty sends them anonymously
+    required: false
+    default: ${{ github.token }}
 
 outputs:
   version:
@@ -32,15 +36,51 @@ runs:
       shell: bash
       env:
         REQUESTED: ${{ inputs.version }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
         set -euo pipefail
         repo=https://github.com/lydite/lydite
 
+        # request <url> <out> [curl args] stores the HTTP status in $status and
+        # the redirect target, if any, in $redirect. A transient failure (a
+        # connection error or any status but 200, 302 or 404) is retried up to
+        # three attempts; 404 is returned at once because the asset is not going
+        # to appear. The status is read from -w rather than from `curl -f`
+        # so a caller can tell a missing asset from a failed download.
+        # Authorization is dropped by curl on a redirect to another host, so
+        # the token never reaches the asset CDN.
+        auth=()
+        if [ -n "${GITHUB_TOKEN}" ]; then
+          auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+        fi
+        request() {
+          local url=$1 out=$2 attempt=1
+          shift 2
+          while :; do
+            result=$(curl -s ${auth[@]+"${auth[@]}"} "$@" -o "${out}" -w '%{http_code} %{redirect_url}' "${url}") || result="000 "
+            status=${result%% *}
+            redirect=${result#* }
+            case "${status}" in
+              200|302|404) return 0 ;;
+            esac
+            if [ "${attempt}" -ge 3 ]; then
+              return 0
+            fi
+            echo "::warning::${url} returned ${status}, retrying (${attempt}/3)"
+            attempt=$((attempt + 1))
+            sleep 2
+          done
+        }
+
         version="${REQUESTED}"
         if [ "${version}" = "latest" ]; then
           # releases/latest redirects to .../releases/tag/v<version>.
-          location=$(curl -fsSI -o /dev/null -w '%{redirect_url}' "${repo}/releases/latest")
-          version="${location##*/}"
+          request "${repo}/releases/latest" /dev/null -I
+          if [ "${status}" != 302 ]; then
+            echo "::error::could not resolve the latest lydite release: ${repo}/releases/latest returned ${status}"
+            exit 1
+          fi
+          version="${redirect##*/}"
         fi
         version="${version#v}"
         if [ -z "${version}" ]; then
@@ -59,14 +99,21 @@ runs:
         dir="${RUNNER_TEMP}/lydite-bin"
         mkdir -p "${dir}"
 
-        # curl's own 404 is a bare exit code, and under  the step ends
-        # there with nothing said about which asset was missing — which for a
-        # version that does not exist is the whole of what the reader needs.
+        # A 404 means the release has no such asset; any other final status is
+        # a failed download of an asset that may well exist.
         fetch() {
-          if ! curl -fsSL -o "$2" "$1"; then
-            echo "::error::could not download $1 — is v${version} a released lydite version?"
-            exit 1
-          fi
+          request "$1" "$2"
+          case "${status}" in
+            200) ;;
+            404)
+              echo "::error::could not download $1 (HTTP 404) — is v${version} a released lydite version with a ${asset} asset?"
+              exit 1
+              ;;
+            *)
+              echo "::error::could not download $1: HTTP ${status} after 3 attempts"
+              exit 1
+              ;;
+          esac
         }
         fetch "${repo}/releases/download/v${version}/${asset}" "${dir}/lydite"
         fetch "${repo}/releases/download/v${version}/checksums.txt" "${RUNNER_TEMP}/checksums.txt"
