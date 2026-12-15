@@ -48,7 +48,7 @@ jobs:
   # Reports whether this exact tree already passed the gate, so a push that
   # merely squashed an already-validated PR does not run everything again.
   attest:
-    uses: pedromvgomes/gt/.github/workflows/reusable-attest.yml@v3
+    uses: pedromvgomes/gt/.github/workflows/reusable-attest.yml@v5
     # A called workflow may only narrow these. Granting less than
     # reusable-attest declares fails the run at parse time, before any job
     # starts — so ci-gate never reports and every PR blocks.
@@ -83,8 +83,29 @@ jobs:
       contents: read
       packages: read
 
-  test:
+  build:
     needs: [attest, preflight]
+    if: needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-build != 'false'
+    uses: ./.github/workflows/ci-build.yml
+    # `inherit` rather than an enumerated `secrets:` block, and semgrep's
+    # secrets-inherit rule is answered rather than silenced: gt renders this
+    # orchestrator for every repository and cannot know their secret names, so
+    # there is no list to write. The callee is this same repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` did not
+    # already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+    # packages: read because several repositories resolve private @scope
+    # dependencies from GitHub Packages during install, and a called workflow
+    # can only narrow what the caller grants — a stage cannot ask for it back.
+    # Read-only, so granting it where it is unused costs nothing. A stage
+    # needing more says so in pipeline.ci.stage_permissions.
+    permissions:
+      contents: read
+      packages: read
+
+  test:
+    needs: [attest, build, preflight]
     if: needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-test != 'false'
     uses: ./.github/workflows/ci-test.yml
     # `inherit` rather than an enumerated `secrets:` block, and semgrep's
@@ -107,7 +128,7 @@ jobs:
   conventional-commits:
     needs: [attest]
     if: needs.attest.outputs.validated != 'true'
-    uses: pedromvgomes/gt/.github/workflows/reusable-conventional-commits.yml@v3
+    uses: pedromvgomes/gt/.github/workflows/reusable-conventional-commits.yml@v5
     permissions:
       contents: read
       pull-requests: read
@@ -115,13 +136,13 @@ jobs:
   governance:
     needs: [attest]
     if: needs.attest.outputs.validated != 'true'
-    uses: pedromvgomes/gt/.github/workflows/reusable-governance.yml@v3
+    uses: pedromvgomes/gt/.github/workflows/reusable-governance.yml@v5
 
   # The single required check. `if: always()` so it still reports when a stage
   # was skipped, and a skipped stage passes — that is the point of preflight.
   ci-gate:
     name: ci-gate
-    needs: [attest, preflight, test, conventional-commits, governance]
+    needs: [attest, preflight, build, test, conventional-commits, governance]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
