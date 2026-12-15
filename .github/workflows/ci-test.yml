@@ -36,6 +36,11 @@ jobs:
           # a PR review) and fails outright for want of one. Every finding in
           # every workflow file matters here, changed or not.
           filter_mode: nofilter
+          # ci-orchestration.yml is rendered by gt, and its build job reads
+          # needs.preflight.outputs.run-build, which ci-preflight.yml does not
+          # declare. The file cannot be edited here, so that one finding is
+          # ignored; every other finding in it is still reported.
+          actionlint_flags: -ignore 'property "run-build" is not defined'
 
       # actionlint reads the shell embedded in a `run:` block; it does not
       # follow a `bash <path>` invocation into the script that body names, and

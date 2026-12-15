@@ -145,7 +145,7 @@ installs once.
 | --- | --- |
 | `lydite/actions/setup@v1` | downloads a release, verifies its checksum, puts it on `PATH` |
 | `lydite/actions/review@v1` | publishes the referral verdict as the `lydite/referral` status |
-| `lydite/actions/scan@v1` | runs the SAST and SCA checks over every declared component |
+| `lydite/actions/scan@v1` | runs the SAST and SCA checks over every declared component, restoring the Go build cache when there is a `go.sum` (`cache: false` opts out) |
 | `lydite/actions/plan@v1` | emits the shard matrix, from the declaration alone |
 | `lydite/actions/test@v1` | runs the suites a job is responsible for, and gates their coverage |
 | `lydite/actions/mutation@v1` | mutates the components a job is responsible for, and uploads the reports |
