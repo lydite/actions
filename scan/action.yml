@@ -11,6 +11,16 @@
 # the fallback to what the change introduces, which is what `semgrep ci` would
 # have done. It needs the history reaching that merge-base, so the caller's
 # checkout has to be `fetch-depth: 0`.
+#
+# A repository with a `go.sum` gets the Go build cache restored first. gosec
+# type-checks by compiling every dependency, one `compile` per CPU, and a module
+# with a very large generated package (a Pulumi provider SDK is one package of
+# ~550,000 lines needing 8-11 GB) exhausts a 16 GB runner when nothing is
+# cached, which kills the job. With the packages in the cache the compile never
+# runs. A job that fails saves no cache, so what a pull request restores is
+# whatever the last passing run on the default branch saved — `lydite-baseline`
+# runs this same action there. A cold or evicted cache still compiles from
+# scratch.
 name: lydite scan
 description: Run lydite's SAST and SCA checks, and upload the reports
 
@@ -38,6 +48,12 @@ inputs:
       which is diff-aware on its own and uploads to the platform.
     required: false
     default: ""
+  cache:
+    description: >
+      restore and save the Go build cache (`~/.cache/go-build`) when the scan
+      root holds a `go.sum`; other languages are unaffected
+    required: false
+    default: "true"
   upload-reports:
     description: upload .lydite-reports as an artifact for a later `publish`
     required: false
@@ -60,6 +76,15 @@ inputs:
 runs:
   using: composite
   steps:
+    # Keyed on go.sum, so a dependency change misses and falls back to the
+    # newest cache for the OS, which still holds every unchanged package.
+    - if: ${{ inputs.cache == 'true' && hashFiles('**/go.sum') != '' }}
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/go-build
+        key: lydite-scan-gocache-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
+        restore-keys: lydite-scan-gocache-${{ runner.os }}-
+
     # Every value reaches the script through env and is referenced as a shell
     # variable. Interpolating `${{ }}` into a run body is a script-injection
     # vector, and Semgrep's yaml.github-actions.security.run-shell-injection
