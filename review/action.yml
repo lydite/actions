@@ -9,10 +9,11 @@
 # `needs` — a reader can start clearing a referral while the suites are still
 # running.
 #
-# The exit code is an answer, not a malfunction: 2 is a referral and 1 is the
-# exemption-isolation gate, and the verdict is carried by the status and by the
-# report this wrote. Anything above 2 is lydite failing to reach an answer at
-# all, which does fail the job.
+# The exit code is an answer, not a malfunction: 4 is a referral (2 is what an
+# older lydite exits with for one) and 1 is the exemption-isolation gate, and
+# the verdict is carried by the status and by the report this wrote. Any other
+# code, 3 (incomplete) included, is lydite failing to reach an answer at all,
+# which does fail the job.
 #
 # It is captured with `|| verdict=$?` rather than read from `$?` on the next
 # line, because the runner invokes this with `bash -e`: a bare command exiting
@@ -75,9 +76,10 @@ runs:
         fi
         verdict=0
         lydite "${args[@]}" || verdict=$?
-        if [ "${verdict}" -gt 2 ]; then
-          exit "${verdict}"
-        fi
+        case "${verdict}" in
+          0|1|2|4) ;;
+          *) exit "${verdict}" ;;
+        esac
 
     - id: reports
       if: ${{ always() && inputs.upload-reports == 'true' }}
