@@ -27,7 +27,7 @@ jobs:
       # block uses a Docker image pinned by digest, with actionlint built
       # into that image at a fixed version, so the commit SHA above pins
       # both the image reference and the actionlint version together.
-      - uses: reviewdog/action-actionlint@21b0d2b49e827194ccb5d015624c00b5a84c093b # v1.85.0
+      - uses: reviewdog/action-actionlint@63472f129a96809089d4399247e62e489ab2d3ec # v1.85.1
         with:
           reporter: local
           fail_level: error
