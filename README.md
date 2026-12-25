@@ -22,7 +22,8 @@ jobs:
 ```
 
 ```
-scan ─────► referral ──────────┐   reads the scan's licence and SCA rows
+evidence ─► referral ──────────┐   reads the licence and SCA rows
+scan ──────────────────────────┤
 plan ─┬─► test (matrix) ───────► merge
       └─► mutation (matrix) ───► mutation-merge
 mutation-declined ─────────────┤   instead of both, when mutation: false
@@ -30,9 +31,14 @@ mutation-declined ─────────────┤   instead of both, 
 ```
 
 That runs the scan, the gated suites and the mutation matrix in parallel, decides the referral
-as soon as the scan ends, and renders **one standing comment** from all four. It has to be one
+as soon as `evidence` ends, and renders **one standing comment** from all four. It has to be one
 run: the comment is assembled from every job's reports, so they have to be artifacts of the same
 run.
+
+`evidence` repeats the scan's licence and advisory checks in a job that restores no cache, and
+its rows are what a `versions: patch-and-minor` exemption is decided from. `scan` restores a Go
+build cache, which the jobs running the change's own code can write to. A failing `evidence`
+fails nothing by itself: `scan` gates the same checks.
 
 Inputs: `dir`, `lydite-version`, `gate-coverage`, `affected`, `mutation`, `mutation-deadline`,
 `relay`. Secret:
@@ -145,7 +151,7 @@ installs once.
 | --- | --- |
 | `lydite/actions/setup@v1` | downloads a release, verifies its checksum, puts it on `PATH` |
 | `lydite/actions/review@v1` | publishes the referral verdict as the `lydite/referral` status |
-| `lydite/actions/scan@v1` | runs the SAST and SCA checks over every declared component, restoring the Go build cache when there is a `go.sum` (`cache: false` opts out) |
+| `lydite/actions/scan@v1` | runs the SAST and SCA checks over every declared component, restoring the Go build cache when there is a `go.sum` (`cache: false` opts out); `dependencies-only: true` runs the licence gate and the advisory checks alone, with no cache |
 | `lydite/actions/plan@v1` | emits the shard matrix, from the declaration alone |
 | `lydite/actions/test@v1` | runs the suites a job is responsible for, and gates their coverage |
 | `lydite/actions/mutation@v1` | mutates the components a job is responsible for, and uploads the reports |

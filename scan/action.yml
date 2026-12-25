@@ -54,6 +54,14 @@ inputs:
       root holds a `go.sum`; other languages are unaffected
     required: false
     default: "true"
+  dependencies-only:
+    description: >
+      run only the licence gate and the advisory checks, and restore no cache
+      whatever `cache` says. It is what a job producing evidence for `review`
+      wants: a cache is writable by the jobs running the change's own code. A
+      lydite without the flag writes no report, under a warning.
+    required: false
+    default: "false"
   upload-reports:
     description: upload .lydite-reports as an artifact for a later `publish`
     required: false
@@ -86,7 +94,7 @@ runs:
   steps:
     # Keyed on go.sum, so a dependency change misses and falls back to the
     # newest cache for the OS, which still holds every unchanged package.
-    - if: ${{ inputs.cache == 'true' && hashFiles('**/go.sum') != '' }}
+    - if: ${{ inputs.cache == 'true' && inputs.dependencies-only != 'true' && hashFiles('**/go.sum') != '' }}
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/go-build
@@ -102,6 +110,7 @@ runs:
         DIR: ${{ inputs.dir }}
         DIFF_BASE: ${{ inputs.diff-base }}
         BASE_BRANCH: ${{ inputs.base-branch }}
+        DEPENDENCIES_ONLY: ${{ inputs.dependencies-only }}
         SEMGREP_APP_TOKEN: ${{ inputs.semgrep-token }}
       run: |
         set -euo pipefail
@@ -116,6 +125,14 @@ runs:
         # takes whatever is there. One the checkout already holds would stand in
         # for a scan that died before writing its own.
         rm -f "${DIR%/}/.lydite-reports/scan.json"
+        if [ "${DEPENDENCIES_ONLY}" = "true" ]; then
+          help="$(lydite scan --help 2>&1 || true)"
+          if ! grep -q -- '--dependencies-only' <<<"${help}"; then
+            echo "::warning::the lydite on PATH has no scan --dependencies-only; a version bump is referred for want of evidence" >&2
+            exit 0
+          fi
+          args+=(--dependencies-only)
+        fi
         lydite "${args[@]}"
 
     # A job whose lydite never started wrote no directory, and an upload of
