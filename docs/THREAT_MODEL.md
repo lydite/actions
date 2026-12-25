@@ -85,6 +85,7 @@ it needs.
 | `record` checks no number it is given | it runs nothing from the repository, so it has nothing to check them with (ADR 0025) | it runs only on a tree that has already merged |
 | Whoever holds a maintainer's token can clear a referral, an agent included | a comment cannot tell the two apart (ADRs 0013 and 0052) | clearing takes write access |
 | With no relay, or one that is down, the comment is posted as `github-actions[bot]` | a relay outage must not fail a consumer's pull request (ADR 0037) | a refusal that would repeat on every run fails the step; the one exception is a `403` on review threads |
+| Once added, a dependency is trusted in every job, its install scripts included, even where a job publishes or signs | adding a dependency means vetting it | it was vetted when it was added |
 
 ## Judging a finding
 
