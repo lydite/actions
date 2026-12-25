@@ -43,7 +43,7 @@ The other files there are this repository's own CI and release. The headers of
 flowchart LR
   plan --> test[test, one job per shard] --> merge --> publish
   plan --> mutation[mutation, one job per shard] --> mm[mutation-merge] --> publish
-  referral --> publish
+  evidence --> referral --> publish
   scan --> publish
 ```
 
@@ -82,7 +82,8 @@ each is in the [threat model](THREAT_MODEL.md).
 
 - **Artifact names are an interface.** `publish` reads every `lydite-reports-*` artifact as a section of
   the comment. A shard uses `lydite-shard-*` or `lydite-mutation-shard-*`, and a baseline's scan
-  `lydite-scan-*`, so it is never published as a section.
+  `lydite-scan-*`, so it is never published as a section. The `evidence` job's `lydite-dependency-*` is
+  downloaded by ID, because a job that runs the change's code can upload an artifact of any name.
 - **Which documents a fold reads** is the `DOC_NAMES` list its action passes to `fold.sh`. A document
   missing from the list is dropped without an error.
 - **Exit codes are answers.** A referral is not a failure, so `review/action.yml` passes the codes that
