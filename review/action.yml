@@ -83,7 +83,12 @@ runs:
           args+=(--base-branch "${BASE_BRANCH}")
         fi
         if [ -n "${REPORTS}" ] && [ -f "${REPORTS}/scan.json" ]; then
-          args+=(--reports "${REPORTS}")
+          help="$(lydite review --help 2>&1 || true)"
+          if grep -q -- '--reports' <<<"${help}"; then
+            args+=(--reports "${REPORTS}")
+          else
+            echo "::warning::the lydite on PATH has no review --reports; a version bump is referred for want of evidence" >&2
+          fi
         fi
         verdict=0
         lydite "${args[@]}" || verdict=$?
