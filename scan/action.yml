@@ -59,7 +59,9 @@ inputs:
       run only the licence gate and the advisory checks, and restore no cache
       whatever `cache` says. It is what a job producing evidence for `review`
       wants: a cache is writable by the jobs running the change's own code. A
-      lydite without the flag writes no report, under a warning.
+      lydite without the flag writes no report, under a warning. With
+      `diff-base`, a change to no dependency manifest is not scanned and
+      writes no report either.
     required: false
     default: "false"
   upload-reports:

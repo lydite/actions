@@ -36,6 +36,8 @@
 # the change's own code: a dependency whose code ran in `test` could plant one
 # that replaces the lydite a later scan runs, and have its own bump exempted.
 # The scan keeps the cache because gosec exhausts the runner without it.
+# `evidence` scans nothing when the change touches no dependency manifest:
+# lydite decides that from the diff, so no list of files is kept here.
 #
 # The suites are sharded. `plan` groups the declared components into the sets
 # that must run in one process — those publishing a host port in common, or

@@ -37,8 +37,9 @@ run.
 
 `evidence` repeats the scan's licence and advisory checks in a job that restores no cache, and
 its rows are what a `versions: patch-and-minor` exemption is decided from. `scan` restores a Go
-build cache, which the jobs running the change's own code can write to. A failing `evidence`
-fails nothing by itself: `scan` gates the same checks.
+build cache, which the jobs running the change's own code can write to. A pull request that
+touches no dependency manifest is not scanned there, so it costs only the job's setup. A failing
+`evidence` fails nothing by itself: `scan` gates the same checks.
 
 Inputs: `dir`, `lydite-version`, `gate-coverage`, `affected`, `mutation`, `mutation-deadline`,
 `relay`. Secret:
