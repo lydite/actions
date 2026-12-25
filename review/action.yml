@@ -5,9 +5,9 @@
 #
 # `review` runs no check. It emits pass or refer, and a referral names no
 # defect: it says a person has to look. The status it publishes is the whole
-# record a `/lydite clear` comment acts on, so this belongs in a job with no
-# `needs` — a reader can start clearing a referral while the suites are still
-# running.
+# record a `/lydite clear` comment acts on, so this belongs in a job that needs
+# the evidence `reports` describes at most — a reader can start clearing a
+# referral while the suites are still running.
 #
 # The exit code is an answer, not a malfunction: 4 is a referral (2 is what an
 # older lydite exits with for one) and 1 is the exemption-isolation gate, and
@@ -43,6 +43,18 @@ inputs:
       pull request; empty lets lydite discover the default branch.
     required: false
     default: ""
+  reports:
+    description: >
+      a directory holding the licence and SCA evidence an exemption conditioned
+      on `versions: patch-and-minor` needs. Give it the report of a
+      `lydite/actions/scan` run with `dependencies-only: true` in a job of its
+      own, downloaded by that action's `artifact-id` output, outside the
+      checkout. An ordinary scan restores a cache, and an artifact is found by
+      name, both of which a job running the change's own code can forge. Empty,
+      or a directory with no `scan.json`, is no evidence, and such a change is
+      referred.
+    required: false
+    default: ""
   token:
     description: the token the commit status is written with
     required: false
@@ -64,6 +76,7 @@ runs:
         DIR: ${{ inputs.dir }}
         PUBLISH: ${{ inputs.publish }}
         BASE_BRANCH: ${{ inputs.base-branch }}
+        REPORTS: ${{ inputs.reports }}
         GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
@@ -73,6 +86,14 @@ runs:
         fi
         if [ -n "${BASE_BRANCH}" ]; then
           args+=(--base-branch "${BASE_BRANCH}")
+        fi
+        if [ -n "${REPORTS}" ] && [ -f "${REPORTS}/scan.json" ]; then
+          help="$(lydite review --help 2>&1 || true)"
+          if grep -q -- '--reports' <<<"${help}"; then
+            args+=(--reports "${REPORTS}")
+          else
+            echo "::warning::the lydite on PATH has no review --reports; a version bump is referred for want of evidence" >&2
+          fi
         fi
         verdict=0
         lydite "${args[@]}" || verdict=$?
