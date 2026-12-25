@@ -112,6 +112,10 @@ runs:
         if [ -n "${BASE_BRANCH}" ]; then
           args+=(--base-branch "${BASE_BRANCH}")
         fi
+        # The document is evidence a referral decides from, and the upload below
+        # takes whatever is there. One the checkout already holds would stand in
+        # for a scan that died before writing its own.
+        rm -f "${DIR%/}/.lydite-reports/scan.json"
         lydite "${args[@]}"
 
     # A job whose lydite never started wrote no directory, and an upload of
