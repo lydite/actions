@@ -22,17 +22,17 @@ jobs:
 ```
 
 ```
-referral ──────────────────────┐   no needs, so the status lands in seconds
-scan ──────────────────────────┤
+scan ─────► referral ──────────┐   reads the scan's licence and SCA rows
 plan ─┬─► test (matrix) ───────► merge
       └─► mutation (matrix) ───► mutation-merge
 mutation-declined ─────────────┤   instead of both, when mutation: false
                                └─► publish   needs all, if: always()
 ```
 
-That runs the referral, the scan, the gated suites and the mutation matrix in parallel and
-renders **one standing comment** from all four. It has to be one run: the comment is assembled
-from every job's reports, so they have to be artifacts of the same run.
+That runs the scan, the gated suites and the mutation matrix in parallel, decides the referral
+as soon as the scan ends, and renders **one standing comment** from all four. It has to be one
+run: the comment is assembled from every job's reports, so they have to be artifacts of the same
+run.
 
 Inputs: `dir`, `lydite-version`, `gate-coverage`, `affected`, `mutation`, `mutation-deadline`,
 `relay`. Secret:
