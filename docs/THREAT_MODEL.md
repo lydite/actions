@@ -44,7 +44,6 @@ party does not extend to the content of a change under review: that is untrusted
 | A pull request's code: its suites, build scripts and `setup` or `teardown` commands | `test/action.yml`, `mutation/action.yml` | runs only in a job with `contents: read` and no `id-token: write` |
 | A pull request's declaration, `.lydite/components.yml` | `plan/action.yml` | the shard matrix is written to `GITHUB_OUTPUT` between delimiters generated for that run |
 | A pull request's tree in a job that can write a status | `review/action.yml`, `.github/workflows/lydite-clearance.yml`, `.github/workflows/lydite-referral-publish.yml`, `.github/workflows/lydite-fork-publish.yml` | read, never built or executed; `lydite` refuses a comparison that would build it |
-| A fork's report artifacts | `.github/workflows/lydite-fork-publish.yml` | only the scan, test and mutation documents are read, each confined to its own section of the comment; none reaches the referral, which is computed from the diff and the base commit's exemptions |
 | Any comment starting with `/lydite` | `.github/workflows/lydite-clearance.yml` | started by `issue_comment`, so the workflow comes from the default branch; the text stays in the event file and never enters a script |
 | Rendered comment text, which quotes the change's own source | `publish/action.yml` | sent from a file or as JSON built by `jq`, never spliced into a command |
 | Input values and event fields | every `run:` body | passed through `env:` and quoted, never as an expression inside the script |
@@ -80,7 +79,6 @@ it needs.
 | Risk | Why it is accepted | Holds as long as |
 |---|---|---|
 | A pull request can fake its own coverage and mutation reports, because the job that runs its code writes them | the reports describe that pull request only | that job has no write token, and results from a pull request never become a baseline |
-| A fork can fake the scan, test and mutation sections of its comment, posted as `github-actions[bot]`; each section is labelled as the fork's own | it controls the workflow that writes those reports and the code its suites run, and either can forge them. Only a workflow edit is referred on that ground. The risk is accepted because none of the three reaches the `lydite/referral` status or the referral section | the `lydite/referral` status and the referral section are computed without them |
 | The owner's own tools run at moving versions, `@v1` of these actions included | they have the same owner as this repository | the owner stays the same, and every third-party action or download is pinned |
 | Dependabot's minor and patch updates merge without a person reading them | the waiting period gives a bad release time to surface | the waiting period and passing checks stay, and a major update needs a person |
 | `setup` installs the newest `lydite` by default, so a bad release reaches every consumer on its next run | a scanner that goes stale silently is worse, and a consumer can pin `lydite-version` (ADR 0010) | the `lydite` release is built and tested before it is published |

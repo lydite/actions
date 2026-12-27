@@ -18,7 +18,6 @@
 #       uses: lydite/actions/.github/workflows/lydite-fork-publish.yml@v1
 #       permissions:
 #         contents: read
-#         actions: read
 #         statuses: write
 #         pull-requests: write
 #
@@ -30,13 +29,10 @@
 #     exemptions. The head tree is read, never built or executed. The fork's
 #     scan is not passed as evidence, so a `versions: patch-and-minor` exemption
 #     never holds and a dependency bump from a fork is referred.
-#   - The comment is rendered here from the fork's report documents. A fork can
-#     forge its scan, test and mutation sections, because it controls both the
-#     workflow that writes those reports and the code its suites run. Either can
-#     forge them, and only a workflow edit is referred on that ground. It cannot
-#     forge the referral section. Each of those sections opens by saying it is the
-#     fork's own claim. The risk is accepted because none of the three reaches the
-#     status or the referral section.
+#   - The comment shows the referral alone. The fork's scan, test and mutation
+#     results are its own claims, because it controls the workflow that writes
+#     those reports and the code its suites run, so none of its artifacts is
+#     downloaded and the comment links to its run.
 #
 # Every event that brings a fork's commit to a base (opened, reopened, pushed to,
 # retargeted) makes `lydite/referral` pending. It stays pending until
@@ -156,8 +152,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Reads the other run's artifacts.
-      actions: read
       statuses: write
       pull-requests: write
     steps:
@@ -286,83 +280,27 @@ jobs:
             -f "description=${description}" \
             -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
             --silent
-          printf '%s\n' "posted=true" "held=${held}" "elsewhere=${elsewhere}" >> "${GITHUB_OUTPUT}"
+          printf '%s\n' "posted=true" "held=${held}" >> "${GITHUB_OUTPUT}"
 
-      # One directory per section `lydite.yml` renders, whatever else the fork
-      # uploaded. One whose report never arrived stays empty, which the comment
-      # renders as a section saying so. The run is matched to the pull request by
-      # commit alone, so when the commit is also open into another base, or the
-      # pull request was retargeted after the run was created, it may have measured
-      # against another base, and none of its reports is downloaded.
-      #
-      # Each document is rebuilt from the keys lydite writes, matched exactly:
-      # lydite's decoder matches keys without regard to case, so a `Rows` or
-      # `Command` key would otherwise replace what is set here. The command is
-      # the section the document was uploaded for, because it picks the section
-      # the document renders as. The first row says the section is the fork's
-      # own claim; as `context` it never votes. lydite writes a row's text into the
-      # comment as it stands, so `<` is escaped: a `</details>` would otherwise end
-      # the section and open one that looks like the referral. `findings` is dropped, because each
-      # would open a review thread, which shows a fork's text apart from that row.
-      #
       # A pass that was posted as pending is written as a referral, so the comment
-      # and the status agree.
-      #
-      # `gh run download` writes every archive entry as a plain file, so an
-      # artifact cannot plant a symlink for the comment to quote a runner file
-      # through.
+      # and the status agree. The `context` row never votes.
       - id: gather
         if: steps.status.outputs.posted == 'true'
         shell: bash
         env:
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_CREATED: ${{ github.event.workflow_run.created_at }}
-          NUMBER: ${{ steps.pr.outputs.number }}
           DIR: ${{ inputs.dir }}
-          ELSEWHERE: ${{ steps.status.outputs.elsewhere }}
           HELD: ${{ steps.status.outputs.held }}
           REPORTS: ${{ runner.temp }}/reports
-          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
         run: |
           set -euo pipefail
-          retargeted=$(gh api --paginate "repos/${REPO}/issues/${NUMBER}/events?per_page=100" |
-            jq -s --arg created "${RUN_CREATED}" \
-              'add | any(.[]; .event == "base_ref_changed" and .created_at >= $created)') || retargeted=unknown
-          if [ "${ELSEWHERE}" = true ] || [ "${retargeted}" != false ]; then
-            withheld=true
-            echo "::warning::the run may have measured the commit against another base, so its reports are left out"
-          else
-            withheld=false
-          fi
-          for name in scan test mutation; do
-            dir="${REPORTS}/lydite-reports-${name}"
-            mkdir -p "${dir}"
-            if [ "${withheld}" = true ]; then
-              continue
-            fi
-            gh run download "${RUN_ID}" --repo "${REPO}" --name "lydite-reports-${name}" --dir "${dir}" ||
-              echo "::warning::the run uploaded no readable ${name} report"
-            document="${RUNNER_TEMP}/${name}.json"
-            jq --arg name "${name}" --arg source "reported by the fork's own run, not verified" \
-              'with_entries(select(.key | IN("verdict", "exit", "duration_ms", "rows", "crashed", "ruleset")))
-               | .command = $name
-               | .rows = [{status: "context", label: "source", value: $source}] +
-                   [.rows | arrays | .[] | objects
-                    | with_entries(select(.key | IN("status", "label", "value", "detail", "log")))
-                    | (.label, .value, .log | strings) |= gsub("<"; "&lt;")]' \
-              "${dir}/${name}.json" > "${document}" || rm -f "${document}"
-            find "${dir}" -mindepth 1 -maxdepth 1 -name '*.json' -exec rm -rf {} +
-            if [ -f "${document}" ]; then
-              mv "${document}" "${dir}/${name}.json"
-            fi
-          done
-          mkdir "${REPORTS}/lydite-reports-referral"
-          jq --arg held "${HELD}" \
+          mkdir -p "${REPORTS}/lydite-reports-referral"
+          jq --arg held "${HELD}" --arg run "not shown for a fork, see its own run: ${RUN_URL}" \
             'if $held == "" then . else
                .verdict = "refer"
                | (.rows[] | select(.label == "referral")) |= (.status = "refer" | .value = $held)
-             end' \
+             end
+             | .rows += [{status: "context", label: "scan, test and mutation", value: $run}]' \
             "${DIR%/}/.lydite-reports/review.json" > "${REPORTS}/lydite-reports-referral/review.json"
 
       - if: steps.status.outputs.posted == 'true'

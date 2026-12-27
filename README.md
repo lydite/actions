@@ -107,7 +107,6 @@ jobs:
     uses: lydite/actions/.github/workflows/lydite-fork-publish.yml@v1
     permissions:
       contents: read
-      actions: read          # the fork run's reports
       statuses: write        # the lydite/referral commit status
       pull-requests: write   # the comment
 ```
@@ -126,11 +125,10 @@ requests, which publish for themselves.
 - **The referral is computed again, from the diff.** Nothing the fork uploaded reaches it, its scan
   included, so a `versions: patch-and-minor` exemption never holds and a dependency bump from a fork is
   referred.
-- **The scan, test and mutation sections are the fork's own claims.** A fork controls both the workflow
-  that writes those reports and the code its suites run, and either can forge them. Only a workflow
-  edit is referred on that ground. Each of those sections opens with a row saying so. This is accepted
-  because none of the three reaches the status or the referral section.
-- **A fork gets no review threads.** Its findings are in the job log and the reports of its own run.
+- **The comment shows the referral alone**, with a link to the fork's own run for its scan, test and
+  mutation results. A fork controls both the workflow that writes those reports and the code its suites
+  run, and either can forge them, so nothing repeats them under the bot's name. A fork gets no review
+  threads either. Every check still runs on the fork's pull request.
 - **The status belongs to the commit, not to the pull request.** An earlier pass still shows for the
   seconds until the `hold` job runs, and a clearance given while the commit is open into two branches
   counts for both.

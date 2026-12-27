@@ -10,8 +10,8 @@ This repository is how `lydite` runs in GitHub Actions. Each composite action wr
 and the reusable workflows join the actions into the jobs a consumer calls. What a check means, and what
 a comment says, is decided in the `lydite` binary; this repository decides which job runs a command, with
 which token, and how reports travel between jobs. The one exception is a fork's comment:
-`lydite-fork-publish.yml` adds the row that says a section is the fork's own claim, and rewrites a held
-pass as a referral. So it depends on the keys of a report document and on the label of the `referral` row.
+`lydite-fork-publish.yml` adds a row that links to the fork's own run, and rewrites a held pass as a
+referral. So it depends on the keys of a report document and on the label of the `referral` row.
 
 It is a repository apart from `lydite/lydite` because GitHub checks out the whole repository behind a
 `uses:` on every consumer job, and because the version a consumer pins here is that of the actions'
@@ -63,8 +63,8 @@ flowchart LR
 - **Invariant:** `lydite-referral-publish.yml` and `lydite-clearance.yml` stay separate files. The relay
   recognises a job by its workflow file, so a job that runs the change's code never shares a file with
   one that may write a gated status through it. (ADR 0051)
-- **Invariant:** `lydite.yml` posts nothing for a fork's pull request, and `lydite-fork-publish.yml` takes
-  no verdict, evidence, pull request number or commit from the fork's artifacts.
+- **Invariant:** `lydite.yml` posts nothing for a fork's pull request, and `lydite-fork-publish.yml` reads
+  none of the fork's artifacts.
 - **Invariant:** a composite action never reaches another action of this repository through `uses:`. Shared
   code is a script called through `github.action_path`, so it comes from the ref the consumer pinned.
   (the header of `fold.sh`)

@@ -7,7 +7,6 @@ import json
 import os
 import pathlib
 import re
-import shlex
 import subprocess
 import tempfile
 import unittest
@@ -283,7 +282,6 @@ class PostedStatus(Case):
                     self.assertIn(f"-f target_url={url} ", self.calls.read_text())
 
 
-FORK_SOURCE = {"status": "context", "label": "source", "value": "reported by the fork's own run, not verified"}
 
 
 class ForkHold(Case):
@@ -529,7 +527,7 @@ class ForkPublish(Case):
         for state in ("success", "pending", "failure"):
             with self.subTest(state=state):
                 self.assert_posted(self.post(self.pull(), state=state), state, "the verdict")
-                self.assertEqual(self.outputs(), {"elsewhere": "false", "posted": "true", "held": ""})
+                self.assertEqual(self.outputs(), {"posted": "true", "held": ""})
 
     def test_a_pass_from_exemptions_that_changed_since_is_held(self):
         for state, posted, description in (
@@ -552,13 +550,11 @@ class ForkPublish(Case):
                 with self.subTest(state=state, changed=changed):
                     posts = self.post(self.pull(), state=state, changed=changed, listed=(self.ELSEWHERE, self.HERE))
                     self.assert_posted(posts, posted, description)
-                    self.assertEqual(self.outputs()["elsewhere"], "true")
                     self.assertEqual(self.outputs()["held"].startswith(description), state == "success")
 
     def test_another_commit_open_into_another_base_holds_nothing(self):
         other = {"headRefOid": "c" * 40, "baseRefName": "release"}
         self.assert_posted(self.post(self.pull(), state="success", listed=(other, self.HERE)), "success", "the verdict")
-        self.assertEqual(self.outputs()["elsewhere"], "false")
 
     def test_every_open_pull_request_is_listed_whatever_branch_or_fork_it_is_from(self):
         self.post(self.pull())
@@ -578,120 +574,36 @@ class ForkPublish(Case):
                 self.assertIn(step["if"], ("steps.pr.outputs.number != ''",
                                            "steps.status.outputs.posted == 'true'"))
 
-    REVIEW = {"command": "review", "verdict": "refer"}
-
-    def gather(self, artifacts, elsewhere="false", held="", review=REVIEW, events="[]"):
-        source = self.tmp / "artifacts"
-        for name, files in artifacts.items():
-            for file, content in files.items():
-                path = source / name / file
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content)
-        # gh run download <id> --repo <repo> --name <name> --dir <dir>
-        self.stub("gh", f'if [ "$1" = api ]; then {f"echo {shlex.quote(events)}" if events else "exit 1"}; exit; fi; '
-                        f'[ -d "{source}/$7" ] || exit 1; cp -R "{source}/$7/." "$9"')
+    def gather(self, review, held=""):
         reports = self.work / ".lydite-reports"
         reports.mkdir()
         (reports / "review.json").write_text(json.dumps(review))
         (reports / "committed.json").write_text('{"command": "review", "verdict": "pass"}')
         out = self.temp / "reports"
-        done = self.run_step(by_id(self.steps, "gather"), REPO="acme/app", RUN_ID="1", DIR=".",
-                             NUMBER="7", RUN_CREATED="2026-01-02T00:00:00Z",
-                             REPORTS=str(out), ELSEWHERE=elsewhere, HELD=held)
+        done = self.run_step(by_id(self.steps, "gather"), DIR=".", REPORTS=str(out), HELD=held,
+                             RUN_URL="https://github.com/acme/app/actions/runs/1")
         self.assertEqual(done.returncode, 0, done.stderr)
-        return out
+        self.assertEqual([str(path.relative_to(out)) for path in out.rglob("*") if path.is_file()],
+                         ["lydite-reports-referral/review.json"])
+        return json.loads((out / "lydite-reports-referral/review.json").read_text())
 
-    def test_the_referral_section_is_never_the_forks(self):
-        forged = json.dumps({"command": "review", "Command": "review", "verdict": "pass"})
-        out = self.gather({
-            "lydite-reports-referral": {"review.json": forged},
-            "lydite-reports-scan": {"scan.json": forged, "review.json": forged, "scan/gosec.log": "log"},
-            "lydite-reports-anything": {"x.json": forged},
-        })
-        read = {
-            str(path.relative_to(out)): json.loads(path.read_text()) for path in out.glob("*/*.json")
-        }
-        self.assertEqual(read, {
-            "lydite-reports-referral/review.json": self.REVIEW,
-            "lydite-reports-scan/scan.json": {"command": "scan", "verdict": "pass", "rows": [FORK_SOURCE]},
-        })
-        self.assertTrue((out / "lydite-reports-scan/scan/gosec.log").is_file())
-
-    def test_the_comment_shows_a_held_pass_as_referred(self):
+    def test_the_comment_shows_the_referral_and_agrees_with_the_status(self):
         other = {"status": "context", "label": "dependencies", "value": "none"}
+        link = {"status": "context", "label": "scan, test and mutation",
+                "value": "not shown for a fork, see its own run: https://github.com/acme/app/actions/runs/1"}
         passed = {"command": "review", "verdict": "pass",
                   "rows": [other, {"status": "pass", "label": "referral", "value": "exempt: docs"}]}
-        referred = {"command": "review", "verdict": "refer",
-                    "rows": [other, {"status": "refer", "label": "referral", "value": "the reason"}]}
-        for held, shown in (("", passed), ("the reason", referred)):
-            with self.subTest(held=held):
-                self.setUp()
-                out = self.gather({}, held=held, review=passed)
-                self.assertEqual(json.loads((out / "lydite-reports-referral/review.json").read_text()), shown)
+        held = {"command": "review", "verdict": "refer",
+                "rows": [other, {"status": "refer", "label": "referral", "value": "the reason"}, link]}
+        self.assertEqual(self.gather(passed), {**passed, "rows": [*passed["rows"], link]})
+        self.setUp()
+        self.assertEqual(self.gather(passed, held="the reason"), held)
 
-    def scan_document(self, document):
-        out = self.gather({"lydite-reports-scan": {"scan.json": json.dumps(document)}})
-        return json.loads((out / "lydite-reports-scan/scan.json").read_text())
-
-    def test_the_forks_rows_follow_the_row_saying_they_are_unverified(self):
-        rows = [{"status": "pass", "label": "gosec"}, {"status": "fail", "label": "biome"}]
-        self.assertEqual(self.scan_document({"rows": rows})["rows"], [FORK_SOURCE, *rows])
-
-    def test_only_the_keys_lydite_writes_reach_the_document(self):
-        kept = {"verdict": "pass", "exit": 0, "duration_ms": 1, "crashed": [], "ruleset": {}}
-        document = self.scan_document({**kept, "rows": [], "Rows": [], "ROWS": [], "Verdict": "fail", "other": 1})
-        self.assertEqual(document, {**kept, "command": "scan", "rows": [FORK_SOURCE]})
-
-    def test_rows_that_are_not_a_list_leave_only_the_unverified_row(self):
-        for rows in ("x", 1, {"a": {}}, None):
-            with self.subTest(rows=rows):
-                self.setUp()
-                self.assertEqual(self.scan_document({"rows": rows})["rows"], [FORK_SOURCE])
-
-    def test_a_row_cannot_end_its_section_and_open_another(self):
-        forged = "</details><details open><summary>referral</summary>"
-        row = {"status": "fail", "label": forged, "value": forged, "log": forged, "detail": ["a < b"]}
-        escaped = forged.replace("<", "&lt;")
-        self.assertEqual(self.scan_document({"rows": [{**row, "Label": forged}, "not a row"]})["rows"],
-                         [FORK_SOURCE, {**row, "label": escaped, "value": escaped, "log": escaped}])
-
-    def test_the_forks_findings_are_dropped(self):
-        for findings in ([{"path": "a.go", "line": 1, "message": "m", "anchor": "line"}], "x", None):
-            with self.subTest(findings=findings):
-                self.setUp()
-                document = self.scan_document({"verdict": "pass", "findings": findings, "Findings": findings})
-                self.assertEqual(document, {"command": "scan", "verdict": "pass", "rows": [FORK_SOURCE]})
-
-    def test_a_report_that_never_arrived_or_does_not_parse_leaves_an_empty_section(self):
-        out = self.gather({"lydite-reports-test": {"test.json": "not json"}})
-        for name in ("scan", "test", "mutation"):
-            directory = out / f"lydite-reports-{name}"
-            self.assertTrue(directory.is_dir())
-            self.assertEqual(list(directory.glob("*.json")), [])
-
-    def test_a_run_created_before_the_pull_request_was_retargeted_has_no_section(self):
-        scan = {"lydite-reports-scan": {"scan.json": "{}"}}
-        event = {"event": "base_ref_changed", "created_at": "2026-01-01T00:00:00Z"}
-        for name, events, shown in (("before the run", [event], True),
-                                    ("after the run", [event, {**event, "created_at": "2026-01-03T00:00:00Z"}], False),
-                                    ("unreadable", None, False)):
-            with self.subTest(name):
-                self.setUp()
-                out = self.gather(scan, events=events and json.dumps(events))
-                self.assertEqual((out / "lydite-reports-scan/scan.json").exists(), shown)
-                self.assertTrue((out / "lydite-reports-referral/review.json").exists())
-
-    def test_a_run_that_may_be_another_bases_leaves_every_section_but_the_referral_empty(self):
-        out = self.gather({"lydite-reports-scan": {"scan.json": "{}"}}, elsewhere="true")
-        self.assertNotIn("run download", self.calls.read_text())
-        for name in ("scan", "test", "mutation"):
-            self.assertEqual(list((out / f"lydite-reports-{name}").iterdir()), [])
-        self.assertTrue((out / "lydite-reports-referral/review.json").is_file())
-
-    def test_a_directory_named_like_a_report_is_removed_whole(self):
-        out = self.gather({"lydite-reports-scan": {"scan.json": "{}", "x.json/y": "y"}})
-        self.assertFalse((out / "lydite-reports-scan/x.json").exists())
-        self.assertTrue((out / "lydite-reports-scan/scan.json").is_file())
+    def test_no_artifact_of_the_fork_is_downloaded(self):
+        self.assertNotIn("actions", job(FORK_WORKFLOW, "fork-publish")["permissions"])
+        for step in self.steps:
+            self.assertNotIn("run download", step.get("run", ""))
+            self.assertNotIn("download-artifact", step.get("uses", ""))
 
     def test_the_fork_tree_is_never_given_a_credential(self):
         checkout = next(s for s in self.steps if "actions/checkout@" in s.get("uses", ""))
