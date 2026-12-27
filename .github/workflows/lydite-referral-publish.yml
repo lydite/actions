@@ -45,6 +45,15 @@ on:
         type: string
         required: false
         default: latest
+      evidence-artifact-id:
+        description: >
+          the `artifact-id` output of a `lydite/actions/scan` run with
+          `dependencies-only: true`, in a job of its own that runs none of the
+          change's code. It is the licence and SCA evidence for a version-bump
+          exemption. Without it a version bump is referred.
+        type: string
+        required: false
+        default: ""
       relay:
         description: >
           the status relay's origin, so the verdict is published as lydite and
@@ -102,15 +111,19 @@ jobs:
           # link to that binary's directory or as evidence of its own.
           path: ${{ runner.temp }}/referral-surfaces
 
-      # Best-effort: a scan job that has not run yet, or failed, uploads
-      # nothing. Either way this job still owes a verdict — it just decides
-      # the version-bump exemption's licence/SCA condition without evidence,
-      # which is exactly what a missing --reports argument does below.
+      # Best-effort: with no evidence this job still owes a verdict, and refers a
+      # version bump.
+      #
+      # By ID and never by name. A job of this run that executes the change's own
+      # code can upload an artifact under any name, and its report would be read
+      # as licence and SCA evidence. An empty ID is skipped, because the action
+      # answers it by downloading every artifact of the run.
       - name: download the scan report
+        if: inputs.evidence-artifact-id != ''
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: lydite-reports-scan
+          artifact-ids: ${{ inputs.evidence-artifact-id }}
           path: ${{ runner.temp }}/scan-report
 
       # review exits 4 on a referral (2 is what an older lydite exits with for
