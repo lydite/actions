@@ -182,15 +182,18 @@ class Publish(Case):
             if step.get("id") not in ("render", "deferred"):
                 self.assertIn("inputs.post == 'true'", step["if"])
 
-    def comment(self, *authors):
+    def comment(self, *users, me=None):
         """Runs the fallback comment step over a pull request whose comments open with the marker."""
         marker = "<!-- lydite:results -->"
         page = self.tmp / "comments.json"
         page.write_text(json.dumps([
-            {"id": number, "body": f"{marker}\nverdict", "user": {"type": author}}
-            for number, author in enumerate(authors, 1)
+            {"id": number, "body": f"{marker}\nverdict", "user": user}
+            for number, user in enumerate(users, 1)
         ]))
-        self.stub("gh", 'while [ $# -gt 0 ]; do [ "$1" = --jq ] && '
+        # A workflow or app token is refused `gh api user`, with the error body on stdout.
+        whoami = f'echo "{me}"; exit' if me else """echo '{"message":"Forbidden"}'; exit 1"""
+        self.stub("gh", f'[ "$2" = user ] && {{ {whoami}; }}\n'
+                  'while [ $# -gt 0 ]; do [ "$1" = --jq ] && '
                   f'exec jq -r "$2" "{page}"; shift; done')
         body = self.temp / "lydite-comment.md"
         body.write_text(f"{marker}\nverdict\n")
@@ -200,13 +203,18 @@ class Publish(Case):
         return self.calls.read_text()
 
     def test_the_standing_comment_edited_is_the_bots_not_a_users(self):
-        calls = self.comment("User", "Bot")
+        calls = self.comment({"type": "User"}, {"type": "Bot"})
         self.assertIn("-X PATCH repos/acme/app/issues/comments/2 ", calls)
 
     def test_a_users_comment_opening_with_the_marker_is_left_alone(self):
-        calls = self.comment("User")
+        calls = self.comment({"type": "User", "login": "stranger"})
         self.assertNotIn("-X PATCH", calls)
         self.assertIn("-X POST repos/acme/app/issues/7/comments", calls)
+
+    def test_the_standing_comment_of_a_personal_token_is_its_own_users(self):
+        calls = self.comment({"type": "User", "login": "stranger"},
+                             {"type": "User", "login": "owner"}, me="owner")
+        self.assertIn("-X PATCH repos/acme/app/issues/comments/2 ", calls)
 
 
 class ForkRun(Case):
