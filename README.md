@@ -86,6 +86,45 @@ costs no mutants run and no coverage-of-mutants signal for that run. The comment
 mutation section — rendered as declined, not silently missing, since an absent section would
 read as a repository whose mutants all died — see lydite/lydite#171 for what that looks like.
 
+## Pull requests from forks
+
+GitHub gives a `pull_request` run from a fork a read-only token and no OIDC token, whatever
+`permissions:` ask for. So on a fork `lydite.yml` runs every check and posts nothing: the comment goes
+to the job summary, and a notice says publishing is deferred. To publish it, add a second workflow on
+your default branch:
+
+```yaml
+name: lydite-fork-publish
+on:
+  workflow_run:
+    workflows: [lydite]      # the `name:` of the workflow that calls lydite.yml
+    types: [completed]
+
+jobs:
+  publish:
+    uses: lydite/actions/.github/workflows/lydite-fork-publish.yml@v1
+    permissions:
+      contents: read
+      actions: read          # the fork run's reports
+      statuses: write        # the lydite/referral commit status
+      pull-requests: write   # the comment and the review threads
+```
+
+Inputs: `dir`, `lydite-version`. Pass the same `dir` as to `lydite.yml`. It skips same-repository pull
+requests, which publish for themselves.
+
+- **Without it, a fork's pull request never gets `lydite/referral`**, so it cannot merge where that
+  status is required.
+- **The referral is computed again, from the diff.** Nothing the fork uploaded reaches it, its scan
+  included, so a `versions: patch-and-minor` exemption never holds and a dependency bump from a fork is
+  referred.
+- **The scan, test and mutation sections are the fork's own claims.** A fork controls the workflow that
+  wrote them.
+- **Only pull requests into the default branch are published.** A status belongs to a commit, so a pass
+  earned against another base would count on the default branch too. `/lydite clear` still resolves a
+  fork's pull request into another branch.
+- **Everything is posted as `github-actions[bot]`**: the relay admits only runs on a pull request's ref.
+
 ## Recording the baseline, after the merge
 
 The pull-request workflow gates, and records nothing. To record, call the second workflow from

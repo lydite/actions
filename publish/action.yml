@@ -61,6 +61,18 @@ inputs:
     description: the relay's origin; empty falls straight back to the workflow's token
     required: false
     default: ""
+  post:
+    description: >
+      post the comment and the review threads; `false` writes the comment to the
+      job summary instead, for a job whose token cannot write
+    required: false
+    default: "true"
+  event:
+    description: >
+      a pull_request payload naming the pull request, for a run another event
+      started; empty reads the run's own
+    required: false
+    default: ""
   token:
     description: the token the fallback path posts with
     required: false
@@ -149,6 +161,13 @@ runs:
           echo "${delim}"
         } >> "${GITHUB_OUTPUT}"
 
+    - id: deferred
+      if: inputs.post != 'true'
+      shell: bash
+      env:
+        BODY_FILE: ${{ steps.render.outputs.body-file }}
+      run: cat "${BODY_FILE}" >> "${GITHUB_STEP_SUMMARY}"
+
     # The fallback is required rather than a stopgap, but it is not the answer
     # to every status. A consumer who has installed nothing still gets a
     # comment, from `github-actions[bot]`, and the only thing they lose is
@@ -177,11 +196,11 @@ runs:
     # on `/review`, so a 403 here can only be the ref or the number, and only
     # here can a 403 be failed on without failing a live race.
     #
-    # A fork's pull request is untouched by any of this. It cannot mint an OIDC
-    # token, so it fails at the mint below, under `set -e`, before a status
-    # exists to sort.
+    # A fork's pull request reaches none of this. Its run cannot mint an OIDC
+    # token and its own token is read-only, so it passes `post: false` and
+    # `lydite-fork-publish.yml` posts for it.
     - id: relay
-      if: inputs.relay != ''
+      if: inputs.post == 'true' && inputs.relay != ''
       shell: bash
       env:
         BODY_FILE: ${{ steps.render.outputs.body-file }}
@@ -238,7 +257,7 @@ runs:
         esac
         cat "${RUNNER_TEMP}/relay-out.json" >&2 || true
 
-    - if: steps.relay.outputs.posted != 'true'
+    - if: inputs.post == 'true' && steps.relay.outputs.posted != 'true'
       shell: bash
       env:
         BODY_FILE: ${{ steps.render.outputs.body-file }}
@@ -294,11 +313,12 @@ runs:
     # is why the relay never learns which fingerprint belongs to which thread.
     # Reading the prior state uses the workflow's own token on both paths.
     - id: threads
-      if: inputs.relay != ''
+      if: inputs.post == 'true' && inputs.relay != ''
       shell: bash
       env:
         REPORTS: ${{ steps.render.outputs.dirs }}
         OPS: ${{ runner.temp }}/lydite-threads.json
+        EVENT: ${{ inputs.event }}
         GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
@@ -306,6 +326,9 @@ runs:
         while IFS= read -r dir; do
           [ -n "${dir}" ] && args+=(--reports "${dir}")
         done <<< "${REPORTS}"
+        if [ -n "${EVENT}" ]; then
+          args+=(--event "${EVENT}")
+        fi
         lydite threads "${args[@]}" --ops "${OPS}"
 
     # The same three-way sort the comment's relay step makes, with one
@@ -319,7 +342,7 @@ runs:
     # is resolved toward the fallback, which costs a misconfigured `/review`
     # its loud failure and keeps a race from failing a job.
     - id: threads-relay
-      if: inputs.relay != ''
+      if: inputs.post == 'true' && inputs.relay != ''
       shell: bash
       env:
         OPS: ${{ runner.temp }}/lydite-threads.json
@@ -374,11 +397,12 @@ runs:
     # non-zero exit when the platform refuses the review, which fails the job:
     # a run whose located findings reached no surface must never read as a
     # change with nothing wrong with it.
-    - if: steps.threads-relay.outputs.applied != 'true'
+    - if: inputs.post == 'true' && steps.threads-relay.outputs.applied != 'true'
       shell: bash
       env:
         REPORTS: ${{ steps.render.outputs.dirs }}
         OPS: ${{ runner.temp }}/lydite-threads.json
+        EVENT: ${{ inputs.event }}
         GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
@@ -386,4 +410,7 @@ runs:
         while IFS= read -r dir; do
           [ -n "${dir}" ] && args+=(--reports "${dir}")
         done <<< "${REPORTS}"
+        if [ -n "${EVENT}" ]; then
+          args+=(--event "${EVENT}")
+        fi
         lydite threads "${args[@]}" --ops "${OPS}" --apply

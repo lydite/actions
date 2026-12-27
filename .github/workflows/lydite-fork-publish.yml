@@ -1,0 +1,220 @@
+# Publishes what `lydite.yml` could not say about a pull request from a fork:
+# the `lydite/referral` status, the standing comment and the review threads.
+#
+# GitHub gives a `pull_request` run from a fork a read-only token and no OIDC
+# token, so that run renders and posts nothing. A caller wires this to
+# `workflow_run`, whose runs hold the permissions the caller grants and always
+# execute the default branch's own copy of every workflow file:
+#
+#   on:
+#     workflow_run:
+#       workflows: [lydite]     # the `name:` of the workflow calling lydite.yml
+#       types: [completed]
+#   jobs:
+#     publish:
+#       uses: lydite/actions/.github/workflows/lydite-fork-publish.yml@v1
+#       permissions:
+#         contents: read
+#         actions: read
+#         statuses: write
+#         pull-requests: write
+#
+# This job can write, so it takes nothing from the fork on trust:
+#
+#   - The pull request and its head come from GitHub, never from an artifact,
+#     and both are read again just before the status is posted.
+#   - The verdict is computed here, from the diff and the base commit's
+#     exemptions. The head tree is read, never built or executed. The fork's
+#     scan is not passed as evidence, so a `versions: patch-and-minor` exemption
+#     never holds and a dependency bump from a fork is referred.
+#   - The comment is rendered here from the fork's report documents. A fork can
+#     forge its scan, test and mutation sections, because it controls the
+#     workflow that wrote them. It cannot forge the referral section, and none of
+#     the three reaches the verdict. A fork that edits its workflow to forge one
+#     has changed a workflow file, which the referral refers.
+#
+# Only a pull request into the default branch is published. A commit status
+# belongs to a commit and not to a pull request, so a fork could otherwise earn
+# a pass against some branch its change barely differs from, and carry that pass
+# to a pull request into the default branch from the same commit.
+#
+# There is no relay: it admits a run by a `ref` that is the pull request's, and
+# a `workflow_run` run carries the default branch's. Everything is posted as
+# github-actions[bot].
+#
+# Nothing here interpolates an expression into a `run:` body. Every value
+# arrives through `env:` and is referenced as a shell variable.
+name: lydite fork publish
+
+on:
+  workflow_call:
+    inputs:
+      dir:
+        description: the scan root, as the workflow calling lydite.yml passes it
+        type: string
+        required: false
+        default: "."
+      lydite-version:
+        description: which lydite release to run; `latest` resolves the newest
+        type: string
+        required: false
+        default: latest
+
+concurrency:
+  group: lydite-fork-publish-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+jobs:
+  fork-publish:
+    name: fork publish
+    # A same-repository run published for itself. `action_required` is a run
+    # waiting for a maintainer to approve it, which has measured nothing.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name != github.repository &&
+      github.event.workflow_run.conclusion != 'action_required'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reads the other run's artifacts.
+      actions: read
+      statuses: write
+      pull-requests: write
+    steps:
+      # `workflow_run.pull_requests` is empty for a fork, so the pull request is
+      # looked up by head branch and base, of which GitHub allows one open at a
+      # time, and has to stand at the commit the run measured.
+      - id: pr
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ runner.temp }}/lydite-event.json
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -X GET "repos/${REPO}/pulls" -f state=open \
+            -f "base=${DEFAULT_BRANCH}" -f "head=${HEAD_OWNER}:${HEAD_BRANCH}" \
+            > "${RUNNER_TEMP}/pulls.json"
+          jq --arg sha "${HEAD_SHA}" --arg repo "${HEAD_REPO}" \
+            'map(select(.head.sha == $sha and .head.repo.full_name == $repo))
+             | .[0] // empty | {number, pull_request: .}' \
+            "${RUNNER_TEMP}/pulls.json" > "${EVENT}"
+          if [ ! -s "${EVENT}" ]; then
+            echo "::notice::no open pull request into ${DEFAULT_BRANCH} stands at ${HEAD_SHA}, so there is nothing to publish"
+            exit 0
+          fi
+          jq -r '"number=\(.number)", "base-sha=\(.pull_request.base.sha)"' "${EVENT}" >> "${GITHUB_OUTPUT}"
+
+      # Read, never executed, in a job that can write: `allow-unsafe-pr-checkout`
+      # is GitHub's opt-in for exactly this checkout, and the tree is handed no
+      # credential.
+      - if: steps.pr.outputs.number != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          allow-unsafe-pr-checkout: true
+
+      # Resolved from the history the checkout fetched. Left to itself, lydite
+      # fetches the base branch first, which a private repository refuses to a
+      # checkout with no credential.
+      - id: base
+        if: steps.pr.outputs.number != ''
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: echo "sha=$(git merge-base HEAD "origin/${DEFAULT_BRANCH}")" >> "${GITHUB_OUTPUT}"
+
+      - if: steps.pr.outputs.number != ''
+        uses: lydite/actions/setup@v1
+        with:
+          version: ${{ inputs.lydite-version }}
+
+      - if: steps.pr.outputs.number != ''
+        uses: lydite/actions/review@v1
+        with:
+          dir: ${{ inputs.dir }}
+          base: ${{ steps.base.outputs.sha }}
+          event: ${{ runner.temp }}/lydite-event.json
+          status-out: ${{ runner.temp }}/lydite-status.json
+          upload-reports: "false"
+
+      - id: status
+        if: steps.pr.outputs.number != ''
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          STATUS_FILE: ${{ runner.temp }}/lydite-status.json
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${REPO}/pulls/${NUMBER}" > "${RUNNER_TEMP}/pull.json"
+          now=$(jq -r '"\(.state) \(.head.sha) \(.base.ref)"' "${RUNNER_TEMP}/pull.json")
+          if [ "${now}" != "open ${HEAD_SHA} ${DEFAULT_BRANCH}" ]; then
+            echo "::notice::#${NUMBER} was closed, pushed to or retargeted while this ran, so nothing is published for ${HEAD_SHA}"
+            exit 0
+          fi
+          gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
+            -f "state=$(jq -r '.state' "${STATUS_FILE}")" \
+            -f "context=$(jq -r '.context' "${STATUS_FILE}")" \
+            -f "description=$(jq -r '.description' "${STATUS_FILE}")" \
+            -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
+            --silent
+          echo "posted=true" >> "${GITHUB_OUTPUT}"
+
+      # One directory per section `lydite.yml` renders, whatever else the fork
+      # uploaded. One whose report never arrived stays empty, which the comment
+      # renders as a section saying so.
+      #
+      # Each document's command is set to the section it was uploaded for,
+      # because the command is what picks the section it renders as. Keys are
+      # compared without case, as lydite's own decoder does.
+      #
+      # `gh run download` writes every archive entry as a plain file, so an
+      # artifact cannot plant a symlink for the comment to quote a runner file
+      # through.
+      - id: gather
+        if: steps.status.outputs.posted == 'true'
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          DIR: ${{ inputs.dir }}
+          REPORTS: ${{ runner.temp }}/reports
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for name in scan test mutation; do
+            dir="${REPORTS}/lydite-reports-${name}"
+            mkdir -p "${dir}"
+            gh run download "${RUN_ID}" --repo "${REPO}" --name "lydite-reports-${name}" --dir "${dir}" ||
+              echo "::warning::the run uploaded no readable ${name} report"
+            document="${RUNNER_TEMP}/${name}.json"
+            jq --arg name "${name}" \
+              'with_entries(select(.key | ascii_downcase != "command")) | .command = $name' \
+              "${dir}/${name}.json" > "${document}" || rm -f "${document}"
+            find "${dir}" -maxdepth 1 -name '*.json' -delete
+            if [ -f "${document}" ]; then
+              mv "${document}" "${dir}/${name}.json"
+            fi
+          done
+          mkdir "${REPORTS}/lydite-reports-referral"
+          cp "${DIR%/}/.lydite-reports/review.json" "${REPORTS}/lydite-reports-referral/"
+
+      - if: steps.status.outputs.posted == 'true'
+        uses: lydite/actions/publish@v1
+        with:
+          reports: ${{ runner.temp }}/reports
+          pull-request: ${{ steps.pr.outputs.number }}
+          base: ${{ steps.pr.outputs.base-sha }}
+          event: ${{ runner.temp }}/lydite-event.json

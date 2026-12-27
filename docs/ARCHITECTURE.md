@@ -34,6 +34,8 @@ The reusable workflows are in `.github/workflows/`:
 - `lydite-baseline.yml`: measures a merged commit and records its baseline.
 - `lydite-clearance.yml`: answers a `/lydite` comment.
 - `lydite-referral-publish.yml`: publishes the referral from a comparison another job made.
+- `lydite-fork-publish.yml`: publishes for a fork's pull request, whose own run cannot write. It runs on
+  `workflow_run`, once that run completes.
 
 The other files there are this repository's own CI and release. The headers of
 `ci-orchestration.yml`, `gt-sync.yml` and `dependabot-auto-merge.yml` say that `gt` manages them from
@@ -58,6 +60,8 @@ flowchart LR
 - **Invariant:** `lydite-referral-publish.yml` and `lydite-clearance.yml` stay separate files. The relay
   recognises a job by its workflow file, so a job that runs the change's code never shares a file with
   one that may write a gated status through it. (ADR 0051)
+- **Invariant:** `lydite.yml` posts nothing for a fork's pull request, and `lydite-fork-publish.yml` takes
+  no verdict, evidence, pull request number or commit from the fork's artifacts.
 - **Invariant:** a composite action never reaches another action of this repository through `uses:`. Shared
   code is a script called through `github.action_path`, so it comes from the ref the consumer pinned.
   (the header of `fold.sh`)
@@ -87,14 +91,16 @@ each is in the [threat model](THREAT_MODEL.md).
 - **Which documents a fold reads** is the `DOC_NAMES` list its action passes to `fold.sh`. A document
   missing from the list is dropped without an error.
 - **Exit codes are answers.** A referral is not a failure, so `review/action.yml` passes the codes that
-  carry a verdict and fails on any other.
+  carry a verdict and fails on any other. `1` is both a verdict and any error, so it passes only when the
+  run wrote `review.json`.
 - **The relay's answers** sort into a silent fallback, a fallback with a warning, and a failed step
   (ADR 0037).
 - **Nothing is inferred from the event.** `lydite` does not guess whether it runs on a pull request; the
   workflow passes `affected`, `diff-base` and `base-branch`.
 - **Testing**: `.github/workflows/ci-test.yml` lints the workflows, runs `shellcheck` on the scripts under
-  `.github/actions/` and checks the shape of each `action.yml`. Nothing here runs an action, and the shell
-  inside an `action.yml` is not linted.
+  `.github/actions/` and checks the shape of each `action.yml`. `.github/tests/` runs the shell of the
+  steps a fork's pull request depends on, with `gh` and `lydite` stubbed. Nothing here runs an action whole,
+  and the shell inside an `action.yml` is not linted.
 
 ## What this is not
 
