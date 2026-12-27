@@ -132,11 +132,12 @@ runs:
         fi
         # A checkout can carry this path. As a file it would pass for a verdict,
         # and as a symlink it would have lydite overwrite whatever it points at,
-        # the lydite binary included. The directory itself as a symlink would have
-        # lydite write, and the upload read, wherever it points; only the link is
-        # dropped, since a real directory holds the reports earlier steps wrote.
-        if [ -L "${DIR%/}/.lydite-reports" ]; then
-          rm -f "${DIR%/}/.lydite-reports"
+        # the lydite binary included. The directory, or anything in it, as a
+        # symlink would have lydite write, and the upload read, wherever it
+        # points; only links are dropped, since earlier steps' reports are files.
+        reports="${DIR%/}/.lydite-reports"
+        if [ -e "${reports}" ] || [ -L "${reports}" ]; then
+          find "${reports}" -type l -delete
         fi
         report="${DIR%/}/.lydite-reports/review.json"
         rm -f "${report}"

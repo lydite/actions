@@ -113,6 +113,21 @@ class Review(Case):
         self.assertFalse(reports.is_symlink())
         self.assertEqual((target / "review.json").read_text(), "theirs")
 
+    def test_links_inside_the_report_directory_are_not_uploaded(self):
+        target = self.temp / "elsewhere"
+        target.mkdir()
+        (target / "secret").write_text("theirs")
+        reports = self.work / ".lydite-reports"
+        (reports / "scan").mkdir(parents=True)
+        (reports / "scan.json").write_text("ours")
+        links = (reports / "linked", reports / "scan" / "linked")
+        for link in links:
+            link.symlink_to(target)
+        self.assertEqual(self.review(f"{self.REPORT} exit 0").returncode, 0)
+        self.assertFalse(any(link.is_symlink() for link in links))
+        self.assertEqual((target / "secret").read_text(), "theirs")
+        self.assertEqual((reports / "scan.json").read_text(), "ours")
+
     def test_a_status_is_rendered_from_the_event_given(self):
         self.review(self.REPORT, STATUS_OUT="/s.json", EVENT="/e.json")
         self.assertIn("--publish --status-out /s.json --event /e.json", self.calls.read_text())
