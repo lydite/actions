@@ -42,6 +42,10 @@
 # It never runs for one the workflow calling lydite.yml does not run on, so that
 # workflow must not filter `pull_request` by branch.
 #
+# The fork picks the base commit by picking where it branches, so that commit's
+# exemptions can be ones the default branch has since narrowed. A pass is posted
+# as pending when `.lydite/exemptions.yml` differs between the two.
+#
 # There is no relay: it admits a run by a `ref` that is the pull request's, and
 # a `workflow_run` run carries the default branch's. Everything is posted as
 # github-actions[bot].
@@ -129,12 +133,27 @@ jobs:
       # Resolved from the history the checkout fetched. Left to itself, lydite
       # fetches the base branch first, which a private repository refuses to a
       # checkout with no credential.
+      #
+      # lydite takes only an ancestor of the head as its base, so the default
+      # branch's own exemptions cannot be the ones it reads. `git diff --quiet`
+      # exits 1 for a difference and higher for an error, which fails the step.
       - id: base
         if: steps.pr.outputs.number != ''
         shell: bash
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: echo "sha=$(git merge-base HEAD "origin/${DEFAULT_BRANCH}")" >> "${GITHUB_OUTPUT}"
+          DIR: ${{ inputs.dir }}
+        run: |
+          set -euo pipefail
+          sha=$(git merge-base HEAD "origin/${DEFAULT_BRANCH}")
+          code=0
+          git diff --quiet "${sha}" "origin/${DEFAULT_BRANCH}" -- "${DIR%/}/.lydite/exemptions.yml" || code=$?
+          case "${code}" in
+            0) changed=false ;;
+            1) changed=true ;;
+            *) exit "${code}" ;;
+          esac
+          printf '%s\n' "sha=${sha}" "exemptions-changed=${changed}" >> "${GITHUB_OUTPUT}"
 
       - if: steps.pr.outputs.number != ''
         uses: lydite/actions/setup@v1
@@ -165,6 +184,7 @@ jobs:
           NUMBER: ${{ steps.pr.outputs.number }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           STATUS_FILE: ${{ runner.temp }}/lydite-status.json
+          EXEMPTIONS_CHANGED: ${{ steps.base.outputs.exemptions-changed }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -182,8 +202,13 @@ jobs:
             context=$(jq -r '.context' "${STATUS_FILE}")
             description=$(jq -r '.description' "${STATUS_FILE}")
             target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")
-            if [ "${elsewhere}" = true ] && [ "${state}" = success ]; then
+            # Updating the branch does not release a head open elsewhere, so that
+            # description comes first.
+            if [ "${state}" = success ] && [ "${elsewhere}" = true ]; then
               state=pending description="${held}"
+            elif [ "${state}" = success ] && [ "${EXEMPTIONS_CHANGED}" = true ]; then
+              state=pending
+              description="exemptions changed since this branched - update the branch or comment /lydite clear"
             fi
           elif [ "${elsewhere}" = true ]; then
             state=pending context=lydite/referral description="${held}" target_url=""

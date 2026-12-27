@@ -123,6 +123,9 @@ requests, which publish for themselves.
 - **Only pull requests into the default branch are measured.** A status belongs to a commit, so a pass
   for one branch would count on every other. A head also open into another branch is never given a
   pass: it stays pending until someone comments `/lydite clear`.
+- **A pass needs the default branch's current exemptions.** The referral reads `.lydite/exemptions.yml`
+  from the commit the fork branched at. When the default branch's copy differs, a pass stays pending
+  until the branch is updated or someone comments `/lydite clear`.
 - **An earlier pass still shows** between opening that second pull request and this workflow running for
   it. The workflow that calls `lydite.yml` must not filter `pull_request` by branch, or this one never
   runs for it.

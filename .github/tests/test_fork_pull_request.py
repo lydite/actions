@@ -236,9 +236,68 @@ class ForkPublish(Case):
                 self.assertEqual(self.resolve(pulls).returncode, 0)
                 self.assertNotIn("number", self.outputs())
 
+    def git(self, *args):
+        """Runs git without the machine's own configuration, which can ask for signatures."""
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              cwd=self.work, check=True, capture_output=True, text=True,
+                              env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull,
+                                   "GIT_CONFIG_SYSTEM": os.devnull}).stdout.strip()
+
+    def commit(self, files):
+        """Commits exactly these files, a path to its content."""
+        self.git("rm", "-rfq", "--ignore-unmatch", ".")
+        for name, content in files.items():
+            path = self.work / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "a commit")
+
+    def base(self, branched, main, directory=".", unrelated=False):
+        """Runs the base step on a fork that branched at one tree while main moved on to another."""
+        self.output.write_text("")
+        repo = tempfile.TemporaryDirectory(dir=self.tmp)
+        self.addCleanup(repo.cleanup)
+        self.work = pathlib.Path(repo.name)
+        self.git("init", "-q", "-b", "main")
+        self.commit(branched)
+        self.git("tag", "branched")
+        self.commit(main)
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        if unrelated:
+            self.git("checkout", "-q", "--orphan", "topic")
+        else:
+            self.git("checkout", "-q", "-b", "topic", "branched")
+        self.commit({**branched, "fork.txt": "the fork's"})
+        return self.run_step(by_id(self.steps, "base"), DEFAULT_BRANCH="main", DIR=directory)
+
+    def test_exemptions_that_changed_on_the_default_branch_since_the_merge_base_are_reported(self):
+        root, nested = ".lydite/exemptions.yml", "app/.lydite/exemptions.yml"
+        for name, branched, main, directory, changed in (
+            ("unchanged", {root: "a"}, {root: "a", "other.txt": "b"}, ".", "false"),
+            ("absent", {}, {"other.txt": "b"}, ".", "false"),
+            ("changed", {root: "a"}, {root: "b"}, ".", "true"),
+            ("added", {}, {root: "a"}, ".", "true"),
+            ("removed", {root: "a"}, {}, ".", "true"),
+            ("changed in the scan root", {nested: "a"}, {nested: "b"}, "app", "true"),
+            ("changed outside the scan root", {root: "a", nested: "a"}, {root: "b", nested: "a"}, "app", "false"),
+        ):
+            with self.subTest(name):
+                done = self.base(branched, main, directory)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(self.outputs(), {"sha": self.git("rev-parse", "branched"),
+                                                  "exemptions-changed": changed})
+
+    def test_a_merge_base_or_a_comparison_that_fails_yields_no_base(self):
+        for name, options in (("unrelated histories", {"unrelated": True}),
+                              ("a scan root outside the repository", {"directory": "../elsewhere"})):
+            with self.subTest(name):
+                self.assertNotEqual(self.base({"a.txt": "a"}, {"a.txt": "b"}, **options).returncode, 0)
+                self.assertEqual(self.outputs(), {})
+
     RELEASE = {"sha": "d" * 40, "ref": "release"}
 
-    def post(self, *pulls, state="pending", number="7"):
+    def post(self, *pulls, state="pending", number="7", changed="false"):
         """Runs the status step over a listing that gh prints as one JSON array per page."""
         self.calls.write_text("")
         self.output.write_text("")
@@ -251,7 +310,7 @@ class ForkPublish(Case):
             status.write_text(json.dumps({"sha": HEAD, "state": state, "context": "lydite/referral",
                                           "description": "the verdict"}))
         done = self.run_step(by_id(self.steps, "status"), REPO="acme/app", NUMBER=number, HEAD_SHA=HEAD,
-                             DEFAULT_BRANCH="main", STATUS_FILE=str(status))
+                             DEFAULT_BRANCH="main", STATUS_FILE=str(status), EXEMPTIONS_CHANGED=changed)
         self.assertEqual(done.returncode, 0, done.stderr)
         return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
 
@@ -280,6 +339,21 @@ class ForkPublish(Case):
                     self.assert_posted(self.post(self.pull(), other, state=state), posted, description)
                     self.assertEqual(self.outputs()["posted"], "true")
                     self.assertEqual(self.outputs()["elsewhere"], "true")
+
+    def test_a_pass_from_exemptions_that_changed_since_is_held(self):
+        for state, posted, description in (
+            ("success", "pending", "exemptions changed since this branched"),
+            ("pending", "pending", "the verdict"),
+            ("failure", "failure", "the verdict"),
+        ):
+            with self.subTest(state=state):
+                self.assert_posted(self.post(self.pull(), state=state, changed="true"), posted, description)
+                self.assertEqual(self.outputs()["posted"], "true")
+
+    def test_updating_the_branch_is_not_suggested_when_it_would_not_release_the_pass(self):
+        other = self.pull(number=8, base=self.RELEASE)
+        self.assert_posted(self.post(self.pull(), other, state="success", changed="true"),
+                           "pending", "also open into")
 
     def test_another_commits_pull_request_does_not_hold_a_pass(self):
         other = self.pull(number=8, base=self.RELEASE,
