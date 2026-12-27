@@ -153,11 +153,27 @@ class ReferralPublish(Case):
         self.assertNotEqual(self.render("exit 1").returncode, 0)
         self.assertNotEqual(self.render(f"{self.DOCUMENT} exit 3").returncode, 0)
 
-    def test_no_artifact_is_unpacked_over_the_installed_binary(self):
+    def test_every_artifact_is_unpacked_into_its_own_directory_outside_the_checkout(self):
         paths = [s["with"]["path"] for s in self.steps() if "download-artifact@" in s.get("uses", "")]
         self.assertTrue(paths)
         for path in paths:
-            self.assertNotEqual(path.rstrip("/"), "${{ runner.temp }}")
+            # `lydite-bin` is where the setup action installs the binary.
+            self.assertRegex(path, r"^\$\{\{ runner\.temp \}\}/(?!lydite-bin$)[a-z][a-z-]*$")
+        self.assertEqual(len(set(paths)), len(paths))
+
+    def test_a_scan_report_the_checkout_commits_is_not_evidence(self):
+        report = self.work / "scan-report" / "scan.json"
+        report.parent.mkdir()
+        report.write_text("{}")
+        self.assertEqual(self.render(self.DOCUMENT).returncode, 0)
+        self.assertNotIn("--reports", self.calls.read_text())
+
+    def test_the_downloaded_scan_report_is_passed_to_lydite(self):
+        report = self.temp / "scan-report" / "scan.json"
+        report.parent.mkdir()
+        report.write_text("{}")
+        self.assertEqual(self.render(self.DOCUMENT).returncode, 0)
+        self.assertIn(f"--reports {report.parent}", self.calls.read_text())
 
     def test_the_downloaded_surfaces_are_passed_to_lydite(self):
         surfaces = self.temp / "referral-surfaces" / "referral-surfaces.json"
