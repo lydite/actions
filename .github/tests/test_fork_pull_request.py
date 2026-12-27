@@ -169,10 +169,13 @@ class ReferralPublish(Case):
         self.assertNotIn("--reports", self.calls.read_text())
 
     def test_evidence_is_downloaded_only_by_the_id_the_caller_gives(self):
-        step = next(s for s in self.steps() if s.get("name") == "download the scan report")
-        self.assertEqual(step["if"], "inputs.evidence-artifact-id != ''")
-        self.assertEqual(step["with"]["artifact-ids"], "${{ inputs.evidence-artifact-id }}")
-        self.assertNotIn("name", step["with"])
+        steps = [s for s in self.steps() if "download-artifact@" in s.get("uses", "")]
+        self.assertEqual([s["with"]["artifact-ids"] for s in steps],
+                         ["${{ inputs.surfaces-artifact-id }}", "${{ inputs.evidence-artifact-id }}"])
+        for step, name in zip(steps, ("surfaces", "evidence")):
+            self.assertEqual(step["if"], f"inputs.{name}-artifact-id != ''")
+            self.assertNotIn("name", step["with"])
+            self.assertNotIn("pattern", step["with"])
 
     def test_the_downloaded_scan_report_is_passed_to_lydite(self):
         report = self.temp / "scan-report" / "scan.json"
