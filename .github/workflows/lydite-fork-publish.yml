@@ -10,7 +10,7 @@
 #
 #   on:
 #     pull_request_target:
-#       types: [opened, reopened, synchronize]
+#       types: [opened, reopened, synchronize, edited]
 #   jobs:
 #     publish:
 #       uses: lydite/actions/.github/workflows/lydite-fork-publish.yml@v1
@@ -38,18 +38,20 @@
 # A gate that failed cannot be cleared: the change is split and pushed as a new
 # commit.
 #
-# Three statuses that already stand on a commit are left alone:
+# What a run leaves alone:
 #
 #   - any status on a commit that is also open from this repository, whose own run
 #     publishes for it;
 #   - a clearance, unless the gate fails for this pull request's branch;
-#   - a failure.
+#   - a failed gate, which stands for the commit in every pull request. Runs are not
+#     ordered, so one that posts pending puts back any failure in the commit's
+#     history, whichever of the two was posted first.
 #
 # A clearance counts for the commit in every pull request it is open in, and so
 # does the verdict of this repository's own run.
 #
 # There is no relay: it admits a run by a `ref` that is the pull request's, and a
-# `pull_request_target` run carries the base branch's. Everything is posted as
+# `pull_request_target` run carries a branch of this repository. Everything is posted as
 # github-actions[bot].
 #
 # Nothing here interpolates an expression into a `run:` body. Every value
@@ -75,7 +77,8 @@ jobs:
     name: fork publish
     if: >-
       github.event_name == 'pull_request_target' &&
-      github.event.pull_request.head.repo.full_name != github.repository
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      (github.event.action != 'edited' || github.event.changes.base)
     # No `concurrency`. A group is shared by every workflow of a repository, the
     # ones a fork's pull request brings included, so a fork could take it and keep
     # this job from running.
@@ -118,15 +121,25 @@ jobs:
           status-out: ${{ runner.temp }}/lydite-status.json
           upload-reports: "false"
 
+      # The pull request is read again just before posting: a push or a new base
+      # starts a run of its own, and an older run that ends later must not replace
+      # that one's comment.
       - id: status
         shell: bash
         env:
           REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           STATUS_FILE: ${{ runner.temp }}/lydite-status.json
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          now=$(gh api "repos/${REPO}/pulls/${NUMBER}" --jq '"\(.state) \(.head.sha) \(.base.ref)"')
+          if [ "${now}" != "open ${HEAD_SHA} ${BASE_BRANCH}" ]; then
+            echo "::notice::#${NUMBER} was closed, pushed to or retargeted while this ran, so nothing is published for ${HEAD_SHA}"
+            exit 0
+          fi
           # A truncated list would read as "not open from this repository".
           gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,isCrossRepository > "${RUNNER_TEMP}/open.json"
           if jq -e --arg sha "${HEAD_SHA}" 'any(.[]; .headRefOid == $sha and (.isCrossRepository | not))' \
@@ -141,18 +154,33 @@ jobs:
             held="an exemption covers it, but a change from a fork needs a maintainer - comment /lydite clear"
             state=pending description="${held}"
           fi
-          standing=$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/status?per_page=100" \
-            --jq '.statuses[] | select(.context == "lydite/referral") | .state')
-          if [ "${state}" = pending ] && { [ "${standing}" = success ] || [ "${standing}" = failure ]; }; then
-            echo "::notice::lydite/referral is already ${standing} on ${HEAD_SHA}, which stands"
+          referrals() {
+            gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/statuses?per_page=100" |
+              jq -s 'add | map(select(.context == "lydite/referral"))' > "${RUNNER_TEMP}/referrals.json"
+          }
+          post() {
+            gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
+              -f "state=$1" \
+              -f context=lydite/referral \
+              -f "description=$2" \
+              -f "target_url=$3" \
+              --silent
+          }
+          referrals
+          if [ "${state}" = pending ] && [ "$(jq -r '.[0].state' "${RUNNER_TEMP}/referrals.json")" = success ]; then
+            echo "::notice::${HEAD_SHA} is already cleared, which stands"
             exit 0
           fi
-          gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-            -f "state=${state}" \
-            -f "context=$(jq -r '.context' "${STATUS_FILE}")" \
-            -f "description=${description}" \
-            -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
-            --silent
+          post "${state}" "${description}" "$(jq -r '.target_url // ""' "${STATUS_FILE}")"
+          if [ "${state}" = pending ]; then
+            referrals
+            failure=$(jq 'map(select(.state == "failure"))[0] // empty' "${RUNNER_TEMP}/referrals.json")
+            if [ -n "${failure}" ]; then
+              post failure "$(jq -r '.description // ""' <<<"${failure}")" "$(jq -r '.target_url // ""' <<<"${failure}")"
+              echo "::notice::the isolation gate failed for ${HEAD_SHA} in another run, which stands until a new commit"
+              exit 0
+            fi
+          fi
           printf '%s\n' "posted=true" "held=${held}" >> "${GITHUB_OUTPUT}"
 
       # A pass is written as a referral, so the comment and the status agree. The

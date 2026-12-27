@@ -343,20 +343,30 @@ class ForkPublish(Case):
 
     URL = "https://github.com/acme/app/actions/runs/2"
 
-    def post(self, state="pending", standing=None, listed=()):
-        """Runs the status step on a commit where the `standing` referral already stands, and returns what it posted."""
+    LIVE = {"state": "open", "head": {"sha": HEAD}, "base": {"ref": "release"}}
+
+    def post(self, state="pending", standing=(), raced=(), listed=(), live=LIVE):
+        """Runs the status step and returns what it posted.
+
+        `standing` are the referrals on the commit, newest first, and `raced` the ones
+        there once this step has posted, its own aside.
+        """
         self.calls.write_text("")
         self.output.write_text("")
-        listing, combined, status = self.tmp / "listing.json", self.tmp / "combined.json", self.temp / "status.json"
-        listing.write_text(json.dumps(listed))
-        statuses = [{"context": "ci", "state": "failure"}, {"context": "lydite/clearance", "state": "success"}]
-        combined.write_text(json.dumps({"statuses": [*statuses, *(
-            [{"context": "lydite/referral", "state": standing}] if standing else [])]}))
+        files = {"listing": listed, "live": live}
+        for name, states in (("before", standing), ("after", [*raced, *standing])):
+            files[name] = [{"context": "ci", "state": "failure"}, *(
+                {"context": "lydite/referral", "state": s, "description": "the gate", "target_url": "u"} for s in states)]
+        for name, document in files.items():
+            (self.tmp / f"{name}.json").write_text(json.dumps(document))
+        status = self.temp / "status.json"
         status.write_text(json.dumps({"sha": HEAD, "state": state, "context": "lydite/referral",
                                       "description": "the verdict", "target_url": self.URL}))
-        self.stub("gh", f'case "$*" in *"-X POST"*) exit ;; "pr list "*) cat "{listing}"; exit ;; esac; '
-                        f'while [ "$1" != --jq ]; do shift; done; jq -r "$2" "{combined}"')
-        done = self.run_step(by_id(self.steps, "status"), REPO="acme/app", HEAD_SHA=HEAD, STATUS_FILE=str(status))
+        self.stub("gh", f'cd "{self.tmp}"; case "$*" in *"-X POST"*) ;; "pr list "*) cat listing.json ;; '
+                        f'*/pulls/7*) jq -r "$4" live.json ;; '
+                        f'*) if grep -q -- "-X POST" "{self.calls}"; then cat after.json; else cat before.json; fi ;; esac')
+        done = self.run_step(by_id(self.steps, "status"), REPO="acme/app", HEAD_SHA=HEAD, NUMBER="7",
+                             BASE_BRANCH="release", STATUS_FILE=str(status))
         self.assertEqual(done.returncode, 0, done.stderr)
         return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
 
@@ -365,20 +375,41 @@ class ForkPublish(Case):
         self.assertLessEqual(len(held), 140)
         for state, posted, description in (("success", "pending", held), ("pending", "pending", "the verdict"),
                                            ("failure", "failure", "the verdict")):
-            for standing in (None, "pending", "error"):
+            for standing in ((), ("pending",), ("error",)):
                 with self.subTest(state=state, standing=standing):
                     self.assertEqual(self.post(state, standing), [
                         f"gh api -X POST repos/acme/app/statuses/{HEAD} -f state={posted} -f context=lydite/referral "
                         f"-f description={description} -f target_url={self.URL} --silent"])
                     self.assertEqual(self.outputs(), {"posted": "true", "held": held if state == "success" else ""})
 
-    def test_a_clearance_or_a_failure_that_stands_is_not_made_pending(self):
-        for standing in ("success", "failure"):
+    def test_a_clearance_stands_unless_the_gate_fails(self):
+        for state in ("success", "pending"):
+            with self.subTest(state=state):
+                self.assertEqual(self.post(state, ("success", "pending")), [])
+                self.assertEqual(self.outputs(), {})
+        self.assertIn("-f state=failure ", self.post("failure", ("success", "pending"))[0])
+
+    def test_a_failed_gate_stands_whichever_run_posts_last(self):
+        for case in ({"standing": ("failure",)}, {"raced": ("pending", "failure")}, {"raced": ("failure", "pending")},
+                     {"standing": ("pending", "pending", "failure")}):
             for state in ("success", "pending"):
-                with self.subTest(state=state, standing=standing):
-                    self.assertEqual(self.post(state, standing), [])
+                with self.subTest(case=case, state=state):
+                    posts = self.post(state, **case)
+                    self.assertEqual(len(posts), 2)
+                    self.assertIn("-f state=failure -f context=lydite/referral -f description=the gate -f target_url=u ",
+                                  posts[1])
                     self.assertEqual(self.outputs(), {})
-            self.assertIn("-f state=failure ", self.post("failure", standing)[0])
+
+    def test_nothing_is_posted_once_the_pull_request_has_moved(self):
+        for change in ({"state": "closed"}, {"head": {"sha": "c" * 40}}, {"base": {"ref": "main"}}):
+            for state in ("success", "pending", "failure"):
+                with self.subTest(change=change, state=state):
+                    self.assertEqual(self.post(state, live={**self.LIVE, **change}), [])
+                    self.assertEqual(self.outputs(), {})
+
+    def test_nothing_is_commented_unless_the_status_was_posted(self):
+        after = self.steps[self.steps.index(by_id(self.steps, "status")) + 1:]
+        self.assertEqual([step.get("if") for step in after], ["steps.status.outputs.posted == 'true'"] * 2)
 
     def test_a_commit_open_from_this_repository_is_left_to_its_own_run(self):
         for state in ("success", "pending", "failure"):
@@ -432,14 +463,17 @@ class ForkPublish(Case):
     def test_the_fork_tree_is_read_and_never_given_a_credential_or_run(self):
         checkout = next(s for s in self.steps if "actions/checkout@" in s.get("uses", ""))
         self.assertIs(checkout["with"]["persist-credentials"], False)
-        for step in self.steps:
-            self.assertFalse(step.get("uses", "").startswith("./"))
+        # A step added here runs beside a write token, so each one is named.
+        self.assertEqual([step.get("id") or step["uses"].split("@")[0] for step in self.steps],
+                         ["actions/checkout", "base", "lydite/actions/setup", "lydite/actions/review", "status",
+                          "gather", "lydite/actions/publish"])
 
     def test_it_runs_for_a_forks_pull_request_and_no_fork_can_keep_it_waiting(self):
         fork_publish = job(FORK_WORKFLOW, "fork-publish")
         self.assertEqual(" ".join(fork_publish["if"].split()),
                          "github.event_name == 'pull_request_target' && "
-                         "github.event.pull_request.head.repo.full_name != github.repository")
+                         "github.event.pull_request.head.repo.full_name != github.repository && "
+                         "(github.event.action != 'edited' || github.event.changes.base)")
         self.assertNotIn("concurrency", load(FORK_WORKFLOW))
         self.assertNotIn("concurrency", fork_publish)
 
