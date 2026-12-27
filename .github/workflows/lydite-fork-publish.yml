@@ -44,7 +44,8 @@
 #
 # The fork picks the base commit by picking where it branches, so that commit's
 # exemptions can be ones the default branch has since narrowed. A pass is posted
-# as pending when `.lydite/exemptions.yml` differs between the two.
+# as pending when `.lydite/exemptions.yml` differs between the two. Neither is
+# posted as pending on a commit already cleared.
 #
 # There is no relay: it admits a run by a `ref` that is the pull request's, and
 # a `workflow_run` run carries the default branch's. Everything is posted as
@@ -176,6 +177,10 @@ jobs:
       # close, retarget or push while the job runs. It is matched by commit alone,
       # because the status is: the same commit can be open from another branch
       # name or another fork.
+      #
+      # A pending referral is never posted on a commit whose `lydite/clearance`
+      # stands at success, the record of a person's decision, which a
+      # `lydite/referral` success is not: that can be an automatic pass.
       - id: status
         shell: bash
         env:
@@ -216,12 +221,22 @@ jobs:
             echo "::notice::the pull request this run is for does not stand open at ${HEAD_SHA}, so nothing is published"
             exit 0
           fi
-          gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-            -f "state=${state}" \
-            -f "context=${context}" \
-            -f "description=${description}" \
-            -f "target_url=${target_url}" \
-            --silent
+          cleared=false
+          if [ "${state}" = pending ]; then
+            gh api "repos/${REPO}/commits/${HEAD_SHA}/status?per_page=100" > "${RUNNER_TEMP}/standing.json"
+            cleared=$(jq 'any(.statuses[]; .context == "lydite/clearance" and .state == "success")' \
+              "${RUNNER_TEMP}/standing.json")
+          fi
+          if [ "${cleared}" = true ]; then
+            echo "::notice::${HEAD_SHA} is already cleared, so no pending referral is posted"
+          else
+            gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
+              -f "state=${state}" \
+              -f "context=${context}" \
+              -f "description=${description}" \
+              -f "target_url=${target_url}" \
+              --silent
+          fi
           if [ "${measured}" = true ]; then
             printf '%s\n' "posted=true" "elsewhere=${elsewhere}" >> "${GITHUB_OUTPUT}"
           fi

@@ -297,13 +297,25 @@ class ForkPublish(Case):
 
     RELEASE = {"sha": "d" * 40, "ref": "release"}
 
-    def post(self, *pulls, state="pending", number="7", changed="false"):
-        """Runs the status step over a listing that gh prints as one JSON array per page."""
+    def post(self, *pulls, state="pending", number="7", changed="false", standing=(), unreadable=False):
+        """Runs the status step over a listing that gh prints as one JSON array per page.
+
+        `standing` is the contexts at success on the head. `unreadable` makes reading them fail, and
+        the step with it.
+        """
         self.calls.write_text("")
         self.output.write_text("")
         listing = self.tmp / "listing.json"
         listing.write_text("".join(json.dumps([pull]) for pull in pulls) or "[]")
-        self.stub("gh", f'case "$*" in *"-X POST"*) ;; *) cat "{listing}" ;; esac')
+        statuses = self.tmp / "statuses.json"
+        statuses.write_text(json.dumps({"statuses": [{"context": context, "state": "success"}
+                                                     for context in standing]}))
+        self.stub("gh", f"""case "$*" in
+          *"-X POST"*) ;;
+          *"repos/acme/app/pulls?"*) cat "{listing}" ;;
+          *"repos/acme/app/commits/{HEAD}/status?"*) cat "{statuses}"; exit {int(unreadable)} ;;
+          *) exit 64 ;;
+        esac""")
         status = self.temp / "status.json"
         status.unlink(missing_ok=True)
         if number:
@@ -311,7 +323,7 @@ class ForkPublish(Case):
                                           "description": "the verdict"}))
         done = self.run_step(by_id(self.steps, "status"), REPO="acme/app", NUMBER=number, HEAD_SHA=HEAD,
                              DEFAULT_BRANCH="main", STATUS_FILE=str(status), EXEMPTIONS_CHANGED=changed)
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode != 0, unreadable, done.stderr)
         return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
 
     def assert_posted(self, posts, state, description):
@@ -380,6 +392,35 @@ class ForkPublish(Case):
                 self.assertNotIn("posted", self.outputs())
         self.post(self.pull())
         self.assertIn("state=open", self.calls.read_text())
+
+    CLEARED = ("lydite/clearance", "lydite/referral")
+
+    def test_a_cleared_commit_is_not_made_pending_again(self):
+        other = self.pull(number=8, base=self.RELEASE)
+        for name, pulls, options in (
+            ("referred", [self.pull()], {"state": "pending"}),
+            ("open elsewhere", [self.pull(), other], {"state": "success"}),
+            ("exemptions changed", [self.pull()], {"state": "success", "changed": "true"}),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.post(*pulls, standing=self.CLEARED, **options), [])
+                self.assertEqual(self.outputs(), {"posted": "true", "elsewhere": str(len(pulls) > 1).lower()})
+        with self.subTest("open only elsewhere"):
+            self.assertEqual(self.post(other, number="", standing=self.CLEARED), [])
+            self.assertEqual(self.outputs(), {})
+
+    def test_an_earlier_pass_is_not_a_clearance(self):
+        self.assert_posted(self.post(self.pull(), standing=["lydite/referral"]), "pending", "the verdict")
+
+    def test_a_failure_is_posted_over_a_clearance(self):
+        self.assert_posted(self.post(self.pull(), state="failure", standing=self.CLEARED),
+                           "failure", "the verdict")
+
+    def test_a_clearance_that_cannot_be_read_fails_the_step(self):
+        for standing in ((), self.CLEARED):
+            with self.subTest(standing=standing):
+                self.assertEqual(self.post(self.pull(), standing=standing, unreadable=True), [])
+                self.assertEqual(self.outputs(), {})
 
     def gather(self, artifacts, elsewhere="false"):
         source = self.tmp / "artifacts"
