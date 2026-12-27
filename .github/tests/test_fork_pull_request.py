@@ -107,6 +107,27 @@ class Review(Case):
         self.assertIn("--publish --status-out /s.json --event /e.json", self.calls.read_text())
 
 
+class ReferralPublish(Case):
+    DOCUMENT = 'echo "{}" > "${RUNNER_TEMP}/lydite-status.json"; '
+
+    def render(self, body):
+        self.stub("lydite", body)
+        steps = job(".github/workflows/lydite-referral-publish.yml", "referral-publish")["steps"]
+        step = next(s for s in steps if s.get("name") == "render the referral verdict")
+        return self.run_step(step, DIR=".")
+
+    def test_a_verdict_does_not_fail_the_job(self):
+        for code in (0, 1, 2, 4):
+            with self.subTest(code=code):
+                self.assertEqual(self.render(f"{self.DOCUMENT} exit {code}").returncode, 0)
+
+    def test_an_error_fails_the_job(self):
+        self.assertNotEqual(self.render(f"{self.DOCUMENT} exit 3").returncode, 0)
+        # The artifact unpacked into this directory can carry the document's name.
+        (self.temp / "lydite-status.json").write_text("{}")
+        self.assertNotEqual(self.render("exit 1").returncode, 0)
+
+
 class Publish(Case):
     def test_no_step_reaches_the_pull_request_when_posting_is_off(self):
         for step in action_steps("publish/action.yml"):

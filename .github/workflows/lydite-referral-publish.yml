@@ -109,11 +109,14 @@ jobs:
           name: lydite-reports-scan
           path: scan-report
 
-      # review exits 2 on a referral and 1 on the isolation gate, and both are
-      # answers rather than malfunctions — the verdict is carried by the
-      # document this step renders, so the step must not fail the job over
-      # one. Anything above 2 is lydite failing to reach an answer, which must
-      # still fail the job and skip the steps that publish nothing.
+      # review exits 4 on a referral (2 is what an older lydite exits with for
+      # one) and 1 on the isolation gate, and both are answers rather than
+      # malfunctions — the verdict is carried by the document this step
+      # renders, so the step must not fail the job over one. Any other code is
+      # lydite failing to reach an answer, which must still fail the job and
+      # skip the steps that publish nothing. 1 is also what any error exits
+      # with, and only a run that reached a verdict writes the document, so a 1
+      # without one fails the job too.
       #
       # The exit code is captured with `|| verdict=$?` rather than read from
       # `$?` on the next line, because the runner invokes this with `bash -e`:
@@ -141,10 +144,20 @@ jobs:
           if [ -f scan-report/scan.json ]; then
             args+=(--reports scan-report)
           fi
+          # The referral-surfaces artifact is unpacked into RUNNER_TEMP and can
+          # carry this name, which would pass for a verdict.
+          rm -f "${RUNNER_TEMP}/lydite-status.json"
           lydite "${args[@]}" || verdict=$?
-          if [ "${verdict}" -gt 2 ]; then
-            exit "${verdict}"
-          fi
+          case "${verdict}" in
+            0|2|4) ;;
+            1)
+              if [ ! -f "${RUNNER_TEMP}/lydite-status.json" ]; then
+                echo "::error::lydite review reached no verdict; its own error is above" >&2
+                exit 1
+              fi
+              ;;
+            *) exit "${verdict}" ;;
+          esac
 
       - id: relay
         if: inputs.relay != ''
