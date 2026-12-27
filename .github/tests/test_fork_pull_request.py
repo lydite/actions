@@ -390,14 +390,16 @@ class ForkPublish(Case):
         self.assertIn("-f state=failure ", self.post("failure", ("success", "pending"))[0])
 
     def test_a_failed_gate_stands_whichever_run_posts_last(self):
-        for case in ({"standing": ("failure",)}, {"raced": ("pending", "failure")}, {"raced": ("failure", "pending")},
-                     {"standing": ("pending", "pending", "failure")}):
+        for case, posted in (({"standing": ("failure", "pending")}, []),
+                             ({"standing": ("pending", "failure")}, ["failure"]),
+                             ({"raced": ("pending", "failure")}, ["pending", "failure"]),
+                             ({"raced": ("failure", "pending")}, ["pending"])):
             for state in ("success", "pending"):
                 with self.subTest(case=case, state=state):
                     posts = self.post(state, **case)
-                    self.assertEqual(len(posts), 2)
-                    self.assertIn("-f state=failure -f context=lydite/referral -f description=the gate -f target_url=u ",
-                                  posts[1])
+                    self.assertEqual([re.search(r"-f state=(\w+)", line)[1] for line in posts], posted)
+                    if posted[-1:] == ["failure"]:
+                        self.assertIn(" -f description=the gate -f target_url=u ", posts[-1])
                     self.assertEqual(self.outputs(), {})
 
     def test_nothing_is_posted_once_the_pull_request_has_moved(self):

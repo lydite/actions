@@ -166,20 +166,27 @@ jobs:
               -f "target_url=$3" \
               --silent
           }
-          referrals
-          if [ "${state}" = pending ] && [ "$(jq -r '.[0].state' "${RUNNER_TEMP}/referrals.json")" = success ]; then
-            echo "::notice::${HEAD_SHA} is already cleared, which stands"
+          keep_failure() {
+            local failure
+            referrals
+            failure=$(jq 'map(select(.state == "failure"))[0] // empty' "${RUNNER_TEMP}/referrals.json")
+            [ -n "${failure}" ] || return 0
+            if [ "$(jq -r '.[0].state' "${RUNNER_TEMP}/referrals.json")" != failure ]; then
+              post failure "$(jq -r '.description // ""' <<<"${failure}")" "$(jq -r '.target_url // ""' <<<"${failure}")"
+            fi
+            echo "::notice::the isolation gate failed for ${HEAD_SHA} in another run, which stands until a new commit"
             exit 0
+          }
+          if [ "${state}" = pending ]; then
+            keep_failure
+            if [ "$(jq -r '.[0].state' "${RUNNER_TEMP}/referrals.json")" = success ]; then
+              echo "::notice::${HEAD_SHA} is already cleared, which stands"
+              exit 0
+            fi
           fi
           post "${state}" "${description}" "$(jq -r '.target_url // ""' "${STATUS_FILE}")"
           if [ "${state}" = pending ]; then
-            referrals
-            failure=$(jq 'map(select(.state == "failure"))[0] // empty' "${RUNNER_TEMP}/referrals.json")
-            if [ -n "${failure}" ]; then
-              post failure "$(jq -r '.description // ""' <<<"${failure}")" "$(jq -r '.target_url // ""' <<<"${failure}")"
-              echo "::notice::the isolation gate failed for ${HEAD_SHA} in another run, which stands until a new commit"
-              exit 0
-            fi
+            keep_failure
           fi
           printf '%s\n' "posted=true" "held=${held}" >> "${GITHUB_OUTPUT}"
 
