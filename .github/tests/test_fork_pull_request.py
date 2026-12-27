@@ -348,9 +348,16 @@ class ForkHold(Case):
         url = ForkHold.RUN + (f"#lydite-default={measured}" if measured else "")
         return {"state": state, "description": "", "context": context, "target_url": url}
 
-    def hold(self, base, *pages, others=(), fails=None, action="opened"):
-        """Runs the step with the commit's statuses as GitHub pages them, newest first, and returns what it posted."""
+    def hold(self, base, *pages, others=(), fails=None, action="opened", then=None):
+        """Runs the step with the commit's statuses as GitHub pages them, newest first, and returns what it posted.
+
+        `then` is what the statuses read as once it has posted, by default the same.
+        """
         self.calls.write_text("")
+        self.stub("sleep", "")
+        later = self.tmp / "later.json"
+        later.write_text(json.dumps(then or []))
+        posted = f"grep -q -- '-X POST' {self.calls}" if then else "false"
         statuses = self.tmp / "statuses.json"
         statuses.write_text("".join(json.dumps(page) for page in pages or ([],)))
         pulls = self.tmp / "pulls.json"
@@ -361,7 +368,7 @@ class ForkHold(Case):
                                     *((HEAD, *other) for other in others))
         ]))
         self.stub("gh", f'case "$*" in *"-X POST"*) ;; "pr list "*) cat "{pulls}"; exit {int(fails == "pulls")} ;; '
-                        f'*) cat "{statuses}"; exit {int(fails == "statuses")} ;; esac')
+                        f'*) if {posted}; then cat "{later}"; else cat "{statuses}"; fi; exit {int(fails == "statuses")} ;; esac')
         done = self.run_step(self.job["steps"][0], REPO="acme/app", HEAD_SHA=HEAD, BASE_BRANCH=base,
                              DEFAULT_BRANCH="main", ACTION=action)
         self.assertEqual(done.returncode == 0, fails is None, done.stderr)
@@ -391,8 +398,8 @@ class ForkHold(Case):
         cleared = [self.status("success"), self.status("success", context="lydite/clearance"), self.status("pending")]
         for pages in ([[*cleared, self.FAILED]], [cleared, [self.FAILED]]):
             with self.subTest(pages=pages):
-                self.assert_failing(self.hold("main", *pages))
-                self.assert_failing(self.hold("release", *pages, others=[("main", True)]))
+                self.assert_failing(self.hold("main", *pages, then=[self.FAILED]))
+                self.assert_failing(self.hold("release", *pages, others=[("main", True)], then=[self.FAILED]))
         self.assert_held(self.hold("release", [self.FAILED]), "release")
 
     def test_a_failure_a_newer_measurement_replaced_is_not_put_back(self):
@@ -453,14 +460,21 @@ class ForkHold(Case):
                 self.assert_post(self.hold("main", [self.status("success")], fails=read), "pending",
                                  "the open pull requests could not be read - comment /lydite clear")
                 self.assertEqual(self.hold("main", [self.status("success")], fails=read, action="closed"), [])
+        self.assertEqual(self.hold("main", [self.FAILED], fails="pulls"), [])
 
-    def test_it_never_runs_beside_a_publish_for_the_same_commit(self):
+    def test_no_workflow_a_fork_writes_can_keep_it_waiting(self):
         self.assertNotIn("concurrency", load(FORK_WORKFLOW))
-        self.assertEqual(self.job["concurrency"], {
-            "group": "lydite-fork-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}",
-            "queue": "max",
-        })
-        self.assertEqual(self.job["concurrency"], job(FORK_WORKFLOW, "fork-publish")["concurrency"])
+        self.assertNotIn("concurrency", self.job)
+
+    def test_a_failure_posted_while_it_ran_is_put_back(self):
+        passed, late = [self.status("success")], [self.status("pending"), self.FAILED]
+        posts = self.hold("main", passed, then=late)
+        self.assertEqual(len(posts), 2)
+        self.assert_held(posts[:1], "main")
+        self.assert_failing(posts[1:])
+
+    def test_a_pass_posted_while_it_ran_stands(self):
+        self.assert_held(self.hold("main", then=[self.status("success", "success")]), "main")
 
 
 class ForkPublish(Case):
@@ -480,15 +494,17 @@ class ForkPublish(Case):
         }
         return {**pull, **overrides}
 
-    def answer(self, document, listed=(), statuses=()):
+    def answer(self, document, listed=(), statuses=(), later=None):
         """Answers `gh pr list` with one listing, the statuses with another and every other read with one document."""
+        after = self.tmp / "after.json"
+        after.write_text(later or json.dumps(listed))
         history = self.tmp / "history.json"
         history.write_text(json.dumps(statuses))
         path = self.tmp / "answer.json"
         path.write_text(json.dumps(document))
         listing = self.tmp / "listing.json"
         listing.write_text(json.dumps(listed))
-        self.stub("gh", f'case "$*" in *"-X POST"*) ;; "pr list "*) cat "{listing}" ;; *"/statuses?"*) cat "{history}" ;; *) cat "{path}" ;; esac')
+        self.stub("gh", f'case "$*" in *"-X POST"*) ;; "pr list "*) if grep -q -- "-X POST" {self.calls}; then cat "{after}"; else cat "{listing}"; fi ;; *"/statuses?"*) cat "{history}" ;; *) cat "{path}" ;; esac')
 
     def resolve(self, pulls):
         self.answer(pulls)
@@ -585,11 +601,11 @@ class ForkPublish(Case):
 
     RUN = "https://github.com/acme/app/actions/runs/2"
 
-    def post(self, pull, state="pending", changed="false", listed=(HERE,), statuses=()):
+    def post(self, pull, state="pending", changed="false", listed=(HERE,), statuses=(), later=None):
         """Runs the status step with the open pull requests as GitHub has them just before posting."""
         self.calls.write_text("")
         self.output.write_text("")
-        self.answer(pull, listed, statuses)
+        self.answer(pull, listed, statuses, later)
         status = self.temp / "status.json"
         status.write_text(json.dumps({"sha": HEAD, "state": state, "context": "lydite/referral",
                                       "description": "the verdict"}))
@@ -672,6 +688,23 @@ class ForkPublish(Case):
         for change in ({"state": "success"}, {"description": "other"}, {"target_url": None}):
             with self.subTest(change=change):
                 self.assert_posted(self.post(self.pull(), statuses=[{**standing, **change}]), "pending", "the verdict")
+
+    def test_a_failure_this_repositorys_own_run_posted_stands(self):
+        ours = {**self.ELSEWHERE, "isCrossRepository": False}
+        own = {"state": "failure", "description": "", "context": "lydite/referral", "target_url": self.RUN}
+        for state in ("success", "pending", "failure"):
+            with self.subTest(state=state):
+                self.assertEqual(self.post(self.pull(), state=state, listed=(self.HERE, ours), statuses=[own]), [])
+                self.assertEqual(self.outputs(), {})
+
+    def test_a_pass_is_withdrawn_when_the_commit_was_opened_into_another_branch_meanwhile(self):
+        for later in (json.dumps([self.HERE, self.ELSEWHERE]), None):
+            with self.subTest(later=later):
+                posts = self.post(self.pull(), state="success", later=later or "not json")
+                self.assertEqual(len(posts), 2)
+                self.assertIn("-f state=success ", posts[0])
+                self.assert_posted(posts[1:], "pending", "also open into another branch")
+                self.assertTrue(self.outputs()["held"].startswith("also open into another branch"))
 
     def test_no_verdict_is_posted_once_the_pull_request_has_moved(self):
         moved = {"sha": "c" * 40, "repo": {"full_name": "someone/app"}}

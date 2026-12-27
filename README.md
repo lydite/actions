@@ -130,8 +130,8 @@ requests, which publish for themselves.
   mutation results. A fork controls both the workflow that writes those reports and the code its suites
   run, and either can forge them, so nothing repeats them under the bot's name. A fork gets no review
   threads either. Every check still runs on the fork's pull request.
-- **The status belongs to the commit, not to the pull request.** An earlier pass still shows for the
-  seconds until the `hold` job runs, and a clearance given while the commit is open into two branches
+- **The status belongs to the commit, not to the pull request.** An earlier pass still shows until
+  the `hold` job runs, and a clearance given while the commit is open into two branches
   counts for both. A commit also open from this repository is left to its own run when both target the same
   branch. When they target different ones, a fork's pull request puts it back to pending each time it is
   opened or reopened, one `/lydite clear` passes it again, and a pass from this repository's own run into

@@ -40,9 +40,7 @@ jobs:
           # needs.preflight.outputs.run-build, which ci-preflight.yml does not
           # declare. The file cannot be edited here, so that one finding is
           # ignored; every other finding in it is still reported.
-          # `queue` is a documented key of `concurrency` that this actionlint
-          # does not know.
-          actionlint_flags: -ignore 'property "run-build" is not defined' -ignore 'unexpected key "queue" for "concurrency" section'
+          actionlint_flags: -ignore 'property "run-build" is not defined'
 
       # actionlint reads the shell embedded in a `run:` block; it does not
       # follow a `bash <path>` invocation into the script that body names, and
