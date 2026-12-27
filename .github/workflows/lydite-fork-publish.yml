@@ -11,7 +11,7 @@
 #     workflow_run:
 #       workflows: [lydite]     # the `name:` of the workflow calling lydite.yml
 #       types: [completed]
-#     pull_request_target:      # holds a fork's commit opened into another branch
+#     pull_request_target:      # holds a fork's commit until it is measured or cleared
 #       types: [opened, reopened, synchronize, edited]
 #   jobs:
 #     publish:
@@ -38,23 +38,25 @@
 #     fork's own claim. The risk is accepted because none of the three reaches the
 #     status or the referral section.
 #
-# A fork's pull request gets to a pass when an exemption covers it, or by one
-# `/lydite clear` from a maintainer once the run has completed.
+# Every event that brings a fork's commit to a base (opened, reopened, pushed to,
+# retargeted) makes `lydite/referral` pending. It stays pending until
+# `fork-publish` measures the commit against the default branch, where an
+# exemption can pass it, or a maintainer comments `/lydite clear`, which acts only
+# on a pending status. So a run that never completes, and a base nothing is
+# measured against, both leave a status that can be cleared. The exception is a
+# failing gate, which `hold` keeps on a pull request into the default branch.
 #
-# Only a pull request into the default branch is measured, and a pass counts for
-# that branch only. A status belongs to a commit, so the pass would also show on a
-# pull request from the same commit into another branch. `hold` replaces it with
-# pending when a fork's pull request into another branch is opened, reopened,
-# pushed to or retargeted there, and `fork-publish` posts a pass as pending while
-# the commit is open into another branch. Such a pull request merges after
-# `/lydite clear`, which acts only on a pending status. The pass still shows for
-# the seconds until `hold` runs. Retargeting to the default branch is held too: it
-# starts no lydite run, and a clearance given for the other branch would stand.
+# A status belongs to a commit, not to a pull request:
+#
+#   - An earlier pass shows for the seconds until `hold` runs.
+#   - `fork-publish` posts a pass as pending while the commit is open into another
+#     branch.
+#   - A clearance given while the commit is open into two branches counts for both.
 #
 # `hold` needs `pull_request_target` because a `pull_request` run from a fork has
 # a read-only token and cannot post. That trigger is dangerous to a job that
 # checks out or runs the change with its write token. `hold` does neither: it
-# reads only the event, and can write only statuses.
+# reads only the event and the commit's statuses, and can write only statuses.
 #
 # Any lydite run of a fork that completes after `/lydite clear` asks for it again
 # on that commit: the first run, a re-run, or one started by reopening the pull
@@ -92,25 +94,50 @@ jobs:
     if: >-
       github.event_name == 'pull_request_target' &&
       github.event.pull_request.head.repo.full_name != github.repository &&
-      ((github.event.action == 'edited' && github.event.changes.base) ||
-      (github.event.action != 'edited' &&
-      github.event.pull_request.base.ref != github.event.repository.default_branch))
+      (github.event.action != 'edited' || github.event.changes.base)
+    # Shared with `fork-publish`, so the two never run at once and a pull request
+    # opened while that job runs is held after its verdict is posted. `queue: max`
+    # keeps every waiting job: by default a newer one replaces a waiting `hold`.
+    concurrency:
+      group: lydite-fork-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       statuses: write
     steps:
+      # A failing gate cannot be cleared, and retargeting away and back must not
+      # turn it into a pending that can. So the last verdict that is not this
+      # step's own is posted again when it is a failure.
       - shell: bash
         env:
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          waiting="waiting for lydite to measure this commit - if no run starts, comment /lydite clear"
+          unmeasured="not measured into this branch - comment /lydite clear"
+          state=pending description="${unmeasured}" target_url=""
+          if [ "${BASE_BRANCH}" = "${DEFAULT_BRANCH}" ]; then
+            description="${waiting}"
+            failure=$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/statuses?per_page=100" |
+              jq -s --arg waiting "${waiting}" --arg unmeasured "${unmeasured}" \
+                'add | map(select(.context == "lydite/referral" and
+                   (.description | IN($waiting, $unmeasured) | not)))[0] | select(.state == "failure")')
+            if [ -n "${failure}" ]; then
+              state=failure
+              description=$(jq -r '.description' <<< "${failure}")
+              target_url=$(jq -r '.target_url // ""' <<< "${failure}")
+            fi
+          fi
           gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-            -f state=pending \
+            -f "state=${state}" \
             -f context=lydite/referral \
-            -f "description=not measured into this branch - comment /lydite clear" \
+            -f "description=${description}" \
+            -f "target_url=${target_url}" \
             --silent
 
   fork-publish:
@@ -122,13 +149,9 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name != github.repository &&
       github.event.workflow_run.conclusion != 'action_required'
-    # On the job, because `hold` runs for an event with no `workflow_run` to key a
-    # group by, and its runs must not cancel each other. Keyed by commit too: an
-    # older commit's run that completes last would otherwise cancel the newer
-    # one's, leaving that commit with no status, which `/lydite clear` refuses.
     concurrency:
-      group: lydite-fork-publish-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_sha }}
-      cancel-in-progress: true
+      group: lydite-fork-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -240,8 +263,8 @@ jobs:
           fi
           state=$(jq -r '.state' "${STATUS_FILE}")
           description=$(jq -r '.description' "${STATUS_FILE}")
-          # Limit: with more than 1000 open pull requests, the oldest are not seen.
-          elsewhere=$(gh pr list --repo "${REPO}" --state open --limit 1000 --json headRefOid,baseRefName |
+          # A truncated list would read as "not open elsewhere".
+          elsewhere=$(gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,baseRefName |
             jq --arg sha "${HEAD_SHA}" --arg default "${DEFAULT_BRANCH}" \
               'any(.[]; .headRefOid == $sha and .baseRefName != $default)')
           held=""

@@ -286,7 +286,7 @@ FORK_SOURCE = {"status": "context", "label": "source", "value": "reported by the
 
 
 class ForkHold(Case):
-    """The job that holds a fork's commit opened into a branch nothing measures it against."""
+    """The job that holds a fork's commit until it is measured or a maintainer clears it."""
 
     def setUp(self):
         super().setUp()
@@ -308,17 +308,16 @@ class ForkHold(Case):
             condition = condition.replace(name, repr(value))
         return bool(eval(condition))
 
-    def test_it_runs_when_a_forks_commit_reaches_a_branch_nothing_measured_it_against(self):
-        retarget = {"ref": {"from": "main"}}
-        for action in ("opened", "reopened", "synchronize"):
-            self.assertTrue(self.runs(action, "release"), action)
-            self.assertFalse(self.runs(action, "main"), action)
-            self.assertFalse(self.runs(action, "release", head="acme/app"), action)
-        self.assertTrue(self.runs("edited", "release", changes=retarget))
-        self.assertTrue(self.runs("edited", "main", changes=retarget))
-        self.assertFalse(self.runs("edited", "release"))
-        self.assertFalse(self.runs("edited", "main"))
-        self.assertFalse(self.runs("completed", "release", event="workflow_run"))
+    def test_it_runs_for_every_event_that_brings_a_forks_commit_to_a_base(self):
+        retarget = {"ref": {"from": "other"}}
+        for base in ("main", "release"):
+            with self.subTest(base=base):
+                for action in ("opened", "reopened", "synchronize"):
+                    self.assertTrue(self.runs(action, base), action)
+                    self.assertFalse(self.runs(action, base, head="acme/app"), action)
+                self.assertTrue(self.runs("edited", base, changes=retarget))
+                self.assertFalse(self.runs("edited", base))
+                self.assertFalse(self.runs("completed", base, event="workflow_run"))
 
     def test_it_can_write_a_status_and_nothing_else(self):
         self.assertEqual(self.job["permissions"], {"statuses": "write"})
@@ -327,20 +326,65 @@ class ForkHold(Case):
         self.assertEqual(len(self.job["steps"]), 1)
         self.assertNotIn("uses", self.job["steps"][0])
 
-    def test_the_head_is_posted_as_pending(self):
-        self.stub("gh", "")
-        done = self.run_step(self.job["steps"][0], REPO="acme/app", HEAD_SHA=HEAD)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        calls = self.calls.read_text().splitlines()
-        self.assertEqual(len(calls), 1)
-        posted = re.fullmatch(rf"gh api -X POST repos/acme/app/statuses/{HEAD} -f state=pending "
-                              r"-f context=lydite/referral -f description=(.*/lydite clear) --silent", calls[0])
-        self.assertTrue(posted, calls[0])
-        self.assertLessEqual(len(posted[1]), 140)
+    HELD = {
+        "main": "waiting for lydite to measure this commit - if no run starts, comment /lydite clear",
+        "release": "not measured into this branch - comment /lydite clear",
+    }
 
-    def test_no_run_cancels_it_and_it_cancels_none(self):
+    @staticmethod
+    def status(state, description, context="lydite/referral"):
+        return {"state": state, "description": description, "context": context, "target_url": "https://example.com/1"}
+
+    def hold(self, base, *pages, fails=False):
+        """Runs the step with the commit's statuses as GitHub pages them, newest first, and returns what it posted."""
+        self.calls.write_text("")
+        answer = self.tmp / "statuses.json"
+        answer.write_text("".join(json.dumps(page) for page in pages))
+        self.stub("gh", f'case "$*" in *"-X POST"*) ;; *) cat "{answer}"; exit {int(fails)} ;; esac')
+        done = self.run_step(self.job["steps"][0], REPO="acme/app", HEAD_SHA=HEAD, BASE_BRANCH=base,
+                             DEFAULT_BRANCH="main")
+        self.assertEqual(done.returncode == 0, not fails, done.stderr)
+        return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
+
+    def assert_held(self, posts, base):
+        self.assertEqual(posts, [f"gh api -X POST repos/acme/app/statuses/{HEAD} -f state=pending "
+                                 f"-f context=lydite/referral -f description={self.HELD[base]} "
+                                 "-f target_url= --silent"])
+
+    def test_a_commit_is_held_as_pending(self):
+        for base, description in self.HELD.items():
+            with self.subTest(base=base):
+                self.assertLessEqual(len(description), 140)
+                self.assert_held(self.hold(base, []), base)
+        self.assert_held(self.hold("main", [self.status("success", "exempt: docs")]), "main")
+
+    def test_a_failing_gate_measured_against_the_default_branch_is_not_turned_into_a_pending(self):
+        failure = self.status("failure", "not isolated")
+        holds = [self.status("pending", description) for description in self.HELD.values()]
+        other = self.status("success", "a clearance", context="lydite/clearance")
+        for pages in ([[failure]], [[*holds, other, failure]], [[*holds, other], [failure]]):
+            with self.subTest(pages=pages):
+                self.assertEqual(self.hold("main", *pages), [
+                    f"gh api -X POST repos/acme/app/statuses/{HEAD} -f state=failure -f context=lydite/referral "
+                    "-f description=not isolated -f target_url=https://example.com/1 --silent"])
+                self.assertIn(f"gh api --paginate repos/acme/app/commits/{HEAD}/statuses?per_page=100\n",
+                              self.calls.read_text())
+                self.assert_held(self.hold("release", *pages), "release")
+
+    def test_a_failure_that_a_later_verdict_replaced_is_not_posted_again(self):
+        pages = [self.status("success", "exempt: docs")], [self.status("failure", "not isolated")]
+        self.assert_held(self.hold("main", *pages), "main")
+
+    def test_nothing_is_posted_when_the_statuses_cannot_be_read(self):
+        self.assertEqual(self.hold("main", [], fails=True), [])
+
+    def test_it_never_runs_beside_a_publish_for_the_same_commit(self):
         self.assertNotIn("concurrency", load(FORK_WORKFLOW))
-        self.assertNotIn("concurrency", self.job)
+        self.assertEqual(self.job["concurrency"], {
+            "group": "lydite-fork-${{ github.event.workflow_run.head_sha || github.event.pull_request.head.sha }}",
+            "queue": "max",
+        })
+        self.assertEqual(self.job["concurrency"], job(FORK_WORKFLOW, "fork-publish")["concurrency"])
 
 
 class ForkPublish(Case):
@@ -517,7 +561,7 @@ class ForkPublish(Case):
 
     def test_every_open_pull_request_is_listed_whatever_branch_or_fork_it_is_from(self):
         self.post(self.pull())
-        self.assertIn("gh pr list --repo acme/app --state open --limit 1000 --json headRefOid,baseRefName\n",
+        self.assertIn("gh pr list --repo acme/app --state open --limit 100000 --json headRefOid,baseRefName\n",
                       self.calls.read_text())
 
     def test_no_verdict_is_posted_once_the_pull_request_has_moved(self):
@@ -630,9 +674,6 @@ class ForkPublish(Case):
     def test_the_fork_tree_is_never_given_a_credential(self):
         checkout = next(s for s in self.steps if "actions/checkout@" in s.get("uses", ""))
         self.assertIs(checkout["with"]["persist-credentials"], False)
-
-    def test_a_run_of_one_commit_never_cancels_the_publish_of_another(self):
-        self.assertIn("github.event.workflow_run.head_sha", job(FORK_WORKFLOW, "fork-publish")["concurrency"]["group"])
 
     def test_it_runs_only_once_a_forks_run_has_completed(self):
         self.assertTrue(job(FORK_WORKFLOW, "fork-publish")["if"].startswith("github.event_name == 'workflow_run' &&"))
