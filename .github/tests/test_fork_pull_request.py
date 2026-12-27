@@ -120,10 +120,12 @@ class Review(Case):
 class ReferralPublish(Case):
     DOCUMENT = 'echo "{}" > "${RUNNER_TEMP}/lydite-status.json"; '
 
+    def steps(self):
+        return job(".github/workflows/lydite-referral-publish.yml", "referral-publish")["steps"]
+
     def render(self, body):
         self.stub("lydite", body)
-        steps = job(".github/workflows/lydite-referral-publish.yml", "referral-publish")["steps"]
-        step = next(s for s in steps if s.get("name") == "render the referral verdict")
+        step = next(s for s in self.steps() if s.get("name") == "render the referral verdict")
         return self.run_step(step, DIR=".")
 
     def test_a_verdict_does_not_fail_the_job(self):
@@ -132,10 +134,30 @@ class ReferralPublish(Case):
                 self.assertEqual(self.render(f"{self.DOCUMENT} exit {code}").returncode, 0)
 
     def test_an_error_fails_the_job(self):
-        self.assertNotEqual(self.render(f"{self.DOCUMENT} exit 3").returncode, 0)
-        # The artifact unpacked into this directory can carry the document's name.
-        (self.temp / "lydite-status.json").write_text("{}")
         self.assertNotEqual(self.render("exit 1").returncode, 0)
+        self.assertNotEqual(self.render(f"{self.DOCUMENT} exit 3").returncode, 0)
+
+    def test_no_artifact_is_unpacked_over_the_installed_binary(self):
+        paths = [s["with"]["path"] for s in self.steps() if "download-artifact@" in s.get("uses", "")]
+        self.assertTrue(paths)
+        for path in paths:
+            self.assertNotEqual(path.rstrip("/"), "${{ runner.temp }}")
+
+    def test_the_downloaded_surfaces_are_passed_to_lydite(self):
+        surfaces = self.temp / "referral-surfaces" / "referral-surfaces.json"
+        surfaces.parent.mkdir()
+        surfaces.write_text("{}")
+        self.assertEqual(self.render(self.DOCUMENT).returncode, 0)
+        self.assertIn(f"--surfaces {surfaces}", self.calls.read_text())
+
+    def test_a_report_directory_the_checkout_links_elsewhere_is_not_written_through(self):
+        target = self.temp / "elsewhere"
+        target.mkdir()
+        (target / "review.json").write_text("theirs")
+        (self.work / ".lydite-reports").symlink_to(target)
+        report = "mkdir -p .lydite-reports; echo ours > .lydite-reports/review.json; "
+        self.assertEqual(self.render(f"{report} {self.DOCUMENT}").returncode, 0)
+        self.assertEqual((target / "review.json").read_text(), "theirs")
 
 
 class Publish(Case):

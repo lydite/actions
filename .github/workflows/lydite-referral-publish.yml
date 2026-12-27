@@ -96,7 +96,9 @@ jobs:
         continue-on-error: true
         with:
           name: referral-surfaces
-          path: ${{ runner.temp }}
+          # A directory of its own: unpacked into the runner's temp itself, the
+          # artifact can overwrite the lydite binary that runs with a write token.
+          path: ${{ runner.temp }}/referral-surfaces
 
       # Best-effort: a scan job that has not run yet, or failed, uploads
       # nothing. Either way this job still owes a verdict — it just decides
@@ -131,8 +133,9 @@ jobs:
           verdict=0
           args=(review --dir "${DIR}" \
             --publish --status-out "${RUNNER_TEMP}/lydite-status.json")
-          if [ -f "${RUNNER_TEMP}/referral-surfaces.json" ]; then
-            args+=(--surfaces "${RUNNER_TEMP}/referral-surfaces.json")
+          surfaces="${RUNNER_TEMP}/referral-surfaces/referral-surfaces.json"
+          if [ -f "${surfaces}" ]; then
+            args+=(--surfaces "${surfaces}")
           fi
           # No --surfaces here (the paired comparison job above uploaded
           # nothing) still refuses to run: --publish sets guardCredential, so
@@ -144,9 +147,8 @@ jobs:
           if [ -f scan-report/scan.json ]; then
             args+=(--reports scan-report)
           fi
-          # The referral-surfaces artifact is unpacked into RUNNER_TEMP and can
-          # carry this name, which would pass for a verdict.
-          rm -f "${RUNNER_TEMP}/lydite-status.json"
+          # A link the checkout commits here would have lydite write outside it.
+          rm -rf "${DIR%/}/.lydite-reports"
           lydite "${args[@]}" || verdict=$?
           case "${verdict}" in
             0|2|4) ;;
