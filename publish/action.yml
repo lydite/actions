@@ -74,7 +74,9 @@ inputs:
     required: false
     default: ""
   token:
-    description: the token the fallback path posts with
+    description: >
+      the token the fallback path posts with; a workflow or app token, since
+      the standing comment is found again only when a bot wrote it
     required: false
     default: ${{ github.token }}
 
@@ -273,9 +275,12 @@ runs:
           *) echo "::error::the rendered comment does not begin with lydite's marker"; exit 1 ;;
         esac
 
-        # Found by the marker and not by author, which is what lets the relay
-        # later take over a comment this path posted rather than orphaning it
-        # and leaving two standing verdicts on the pull request.
+        # Found by the marker on a comment a bot wrote, whichever bot: the
+        # relay's App takes over a comment this path posted, and this path one
+        # the relay posted, rather than leaving two standing verdicts on the
+        # pull request. A person's comment is never the standing one, because
+        # its author can rewrite whatever is PATCHed into it — on a fork's
+        # pull request, the referral on their own change.
         #
         # The marker has to *open* the body, and `startswith` rather than
         # `contains` is the whole of what keeps this from writing over
@@ -288,7 +293,7 @@ runs:
         # already checked, so nothing lydite posts is lost by asking.
         existing=$(gh api --paginate \
           "repos/${REPO}/issues/${NUMBER}/comments" \
-          --jq "map(select((.body // \"\") | startswith(\"${marker}\"))) | .[0].id // empty")
+          --jq "map(select(.user.type == \"Bot\" and ((.body // \"\") | startswith(\"${marker}\")))) | .[0].id // empty")
 
         if [ -n "${existing}" ]; then
           gh api -X PATCH "repos/${REPO}/issues/comments/${existing}" \

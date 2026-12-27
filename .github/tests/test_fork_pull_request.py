@@ -134,6 +134,32 @@ class Publish(Case):
             if step.get("id") not in ("render", "deferred"):
                 self.assertIn("inputs.post == 'true'", step["if"])
 
+    def comment(self, *authors):
+        """Runs the fallback comment step over a pull request whose comments open with the marker."""
+        marker = "<!-- lydite:results -->"
+        page = self.tmp / "comments.json"
+        page.write_text(json.dumps([
+            {"id": number, "body": f"{marker}\nverdict", "user": {"type": author}}
+            for number, author in enumerate(authors, 1)
+        ]))
+        self.stub("gh", 'while [ $# -gt 0 ]; do [ "$1" = --jq ] && '
+                  f'exec jq -r "$2" "{page}"; shift; done')
+        body = self.temp / "lydite-comment.md"
+        body.write_text(f"{marker}\nverdict\n")
+        step = next(s for s in action_steps("publish/action.yml") if "-X PATCH" in s.get("run", ""))
+        done = self.run_step(step, BODY_FILE=str(body), NUMBER="7", REPO="acme/app")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return self.calls.read_text()
+
+    def test_the_standing_comment_edited_is_the_bots_not_a_users(self):
+        calls = self.comment("User", "Bot")
+        self.assertIn("-X PATCH repos/acme/app/issues/comments/2 ", calls)
+
+    def test_a_users_comment_opening_with_the_marker_is_left_alone(self):
+        calls = self.comment("User")
+        self.assertNotIn("-X PATCH", calls)
+        self.assertIn("-X POST repos/acme/app/issues/7/comments", calls)
+
 
 class ForkRun(Case):
     """`lydite.yml` on a fork's pull request, whose token cannot write."""
