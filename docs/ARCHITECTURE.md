@@ -9,7 +9,9 @@ Read this before adding an action or a workflow, or moving work between them. Us
 This repository is how `lydite` runs in GitHub Actions. Each composite action wraps one `lydite` command,
 and the reusable workflows join the actions into the jobs a consumer calls. What a check means, and what
 a comment says, is decided in the `lydite` binary; this repository decides which job runs a command, with
-which token, and how reports travel between jobs.
+which token, and how reports travel between jobs. The one exception is a fork's comment:
+`lydite-fork-publish.yml` adds the row that says a section is the fork's own claim, and rewrites a held
+pass as a referral. So it depends on the keys of a report document and on the label of the `referral` row.
 
 It is a repository apart from `lydite/lydite` because GitHub checks out the whole repository behind a
 `uses:` on every consumer job, and because the version a consumer pins here is that of the actions'
@@ -105,5 +107,6 @@ each is in the [threat model](THREAT_MODEL.md).
 
 ## What this is not
 
-- Not where a check, a threshold or a comment's wording lives: that is `lydite/lydite`.
+- Not where a check, a threshold or a comment's wording lives: that is `lydite/lydite`, except for the two
+  rows of a fork's comment that the overview names.
 - Not where the relay lives: it is a service `lydite/lydite` holds.
