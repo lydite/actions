@@ -198,12 +198,14 @@ jobs:
             -f "target_url=${target_url}" \
             --silent
           if [ "${measured}" = true ]; then
-            echo "posted=true" >> "${GITHUB_OUTPUT}"
+            printf '%s\n' "posted=true" "elsewhere=${elsewhere}" >> "${GITHUB_OUTPUT}"
           fi
 
       # One directory per section `lydite.yml` renders, whatever else the fork
       # uploaded. One whose report never arrived stays empty, which the comment
-      # renders as a section saying so.
+      # renders as a section saying so. The run is matched to the pull request by
+      # commit alone, so for a commit also open into another base it may have
+      # measured against that base, and none of its reports is downloaded.
       #
       # Each document's command is set to the section it was uploaded for,
       # because the command is what picks the section it renders as. Keys are
@@ -219,13 +221,20 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           DIR: ${{ inputs.dir }}
+          ELSEWHERE: ${{ steps.status.outputs.elsewhere }}
           REPORTS: ${{ runner.temp }}/reports
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [ "${ELSEWHERE}" = true ]; then
+            echo "::warning::the commit is open into another base too, so the run's reports cannot be attributed to one"
+          fi
           for name in scan test mutation; do
             dir="${REPORTS}/lydite-reports-${name}"
             mkdir -p "${dir}"
+            if [ "${ELSEWHERE}" = true ]; then
+              continue
+            fi
             gh run download "${RUN_ID}" --repo "${REPO}" --name "lydite-reports-${name}" --dir "${dir}" ||
               echo "::warning::the run uploaded no readable ${name} report"
             document="${RUNNER_TEMP}/${name}.json"

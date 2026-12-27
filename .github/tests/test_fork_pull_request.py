@@ -279,6 +279,7 @@ class ForkPublish(Case):
                 with self.subTest(other=other, state=state):
                     self.assert_posted(self.post(self.pull(), other, state=state), posted, description)
                     self.assertEqual(self.outputs()["posted"], "true")
+                    self.assertEqual(self.outputs()["elsewhere"], "true")
 
     def test_another_commits_pull_request_does_not_hold_a_pass(self):
         other = self.pull(number=8, base=self.RELEASE,
@@ -306,7 +307,7 @@ class ForkPublish(Case):
         self.post(self.pull())
         self.assertIn("state=open", self.calls.read_text())
 
-    def gather(self, artifacts):
+    def gather(self, artifacts, elsewhere="false"):
         source = self.tmp / "artifacts"
         for name, files in artifacts.items():
             for file, content in files.items():
@@ -321,7 +322,7 @@ class ForkPublish(Case):
         (reports / "committed.json").write_text('{"command": "review", "verdict": "pass"}')
         out = self.temp / "reports"
         done = self.run_step(by_id(self.steps, "gather"), REPO="acme/app", RUN_ID="1", DIR=".",
-                             REPORTS=str(out))
+                             REPORTS=str(out), ELSEWHERE=elsewhere)
         self.assertEqual(done.returncode, 0, done.stderr)
         return out
 
@@ -347,6 +348,13 @@ class ForkPublish(Case):
             directory = out / f"lydite-reports-{name}"
             self.assertTrue(directory.is_dir())
             self.assertEqual(list(directory.glob("*.json")), [])
+
+    def test_a_run_that_may_be_another_bases_leaves_every_section_but_the_referral_empty(self):
+        out = self.gather({"lydite-reports-scan": {"scan.json": "{}"}}, elsewhere="true")
+        self.assertNotIn("run download", self.calls.read_text())
+        for name in ("scan", "test", "mutation"):
+            self.assertEqual(list((out / f"lydite-reports-{name}").iterdir()), [])
+        self.assertTrue((out / "lydite-reports-referral/review.json").is_file())
 
     def test_a_directory_named_like_a_report_is_removed_whole(self):
         out = self.gather({"lydite-reports-scan": {"scan.json": "{}", "x.json/y": "y"}})
