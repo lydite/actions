@@ -34,28 +34,30 @@
 #     those reports and the code its suites run, so none of its artifacts is
 #     downloaded and the comment links to its run.
 #
-# Every event that brings a fork's commit to a base (opened, reopened, pushed to,
-# retargeted) makes `lydite/referral` pending. It stays pending until
-# `fork-publish` measures the commit against the default branch, where an
-# exemption can pass it, or a maintainer comments `/lydite clear`, which acts only
-# on a pending status. So a run that never completes, and a base nothing is
-# measured against, both leave a status that can be cleared. The exception is a
-# failing gate, which stands on every branch until the change is split, as a new
-# commit.
+# A verdict counts for the branch it was measured against, but a status belongs to
+# a commit, whichever pull requests it is open in. So every event that brings a
+# fork's commit to a base (opened, reopened, pushed to, retargeted) makes
+# `lydite/referral` pending, until `fork-publish` measures the commit against the
+# default branch, where an exemption can pass it, or a maintainer comments
+# `/lydite clear`, which acts only on a pending status. A run that never
+# completes, and a base nothing is measured against, both leave a status that can
+# be cleared. Two cases differ:
 #
-# A status belongs to a commit, not to a pull request:
+#   - A gate that failed against the default branch cannot be cleared. It stands
+#     while the commit is open into that branch, until the change is split.
+#   - A status on a commit open from this repository into the same base is left to
+#     the run of that pull request, so a fork cannot reset it.
+#
+# What sharing a status leaves:
 #
 #   - An earlier pass shows for the seconds until `hold` runs.
-#   - `fork-publish` posts a pass as pending while the commit is open into another
-#     branch.
+#   - A pass is posted as pending while the commit is open into another branch.
 #   - A clearance given while the commit is open into two branches counts for both.
-#   - A commit that is also open from this repository keeps the status its own run
-#     posted, because anyone can open that commit from a fork.
 #
 # `hold` needs `pull_request_target` because a `pull_request` run from a fork has
 # a read-only token and cannot post. That trigger is dangerous to a job that
 # checks out or runs the change with its write token. `hold` does neither: it
-# reads only the event, the commit's status and the open pull requests, and can
+# reads only the event, the commit's statuses and the open pull requests, and can
 # write only statuses.
 #
 # Any lydite run of a fork that completes after `/lydite clear` asks for it again
@@ -107,10 +109,8 @@ jobs:
       statuses: write
       pull-requests: read
     steps:
-      # Two statuses are left standing. A failing gate is cleared only by changing
-      # the commit. A commit that is also the head of a pull request from this
-      # repository has the status its own run posted, which anyone could otherwise
-      # reset by opening the same commit from a fork.
+      # A failure is looked for in the commit's whole history, because a pending or
+      # a clearance for another branch can stand on top of it.
       - shell: bash
         env:
           REPO: ${{ github.repository }}
@@ -120,22 +120,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          standing=$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/status?per_page=100" |
-            jq -rs '[.[].statuses[] | select(.context == "lydite/referral")][0].state // ""')
-          ours=$(gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,isCrossRepository |
-            jq --arg sha "${HEAD_SHA}" 'any(.[]; .headRefOid == $sha and (.isCrossRepository | not))')
-          if [ "${standing}" = failure ] || { [ -n "${standing}" ] && [ "${ours}" = true ]; }; then
-            echo "::notice::lydite/referral stays ${standing} on ${HEAD_SHA}"
+          # A truncated list would read as "not open elsewhere".
+          gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,baseRefName,isCrossRepository |
+            jq --arg sha "${HEAD_SHA}" 'map(select(.headRefOid == $sha))' > "${RUNNER_TEMP}/open.json"
+          gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/statuses?per_page=100" |
+            jq -s 'add | map(select(.context == "lydite/referral"))' > "${RUNNER_TEMP}/statuses.json"
+          # With no status at all there would be nothing for `/lydite clear` to act on.
+          if [ "$(jq length "${RUNNER_TEMP}/statuses.json")" -gt 0 ] &&
+            jq -e --arg base "${BASE_BRANCH}" 'any(.[]; .baseRefName == $base and (.isCrossRepository | not))' \
+            "${RUNNER_TEMP}/open.json" > /dev/null; then
+            echo "::notice::${HEAD_SHA} is also open into ${BASE_BRANCH} from this repository, whose own run publishes for it"
             exit 0
           fi
+          state=pending target_url=""
           description="not measured into this branch - comment /lydite clear"
           if [ "${BASE_BRANCH}" = "${DEFAULT_BRANCH}" ]; then
             description="waiting for lydite to measure this commit - if no run starts, comment /lydite clear"
           fi
+          if [ "${BASE_BRANCH}" = "${DEFAULT_BRANCH}" ] ||
+            jq -e --arg default "${DEFAULT_BRANCH}" 'any(.[]; .baseRefName == $default)' "${RUNNER_TEMP}/open.json" > /dev/null; then
+            failure=$(jq 'map(select(.state == "failure"))[0] // empty' "${RUNNER_TEMP}/statuses.json")
+            if [ -n "${failure}" ]; then
+              state=failure
+              description=$(jq -r '.description' <<< "${failure}")
+              target_url=$(jq -r '.target_url // ""' <<< "${failure}")
+            fi
+          fi
           gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-            -f state=pending \
+            -f "state=${state}" \
             -f context=lydite/referral \
             -f "description=${description}" \
+            -f "target_url=${target_url}" \
             --silent
 
   fork-publish:
@@ -262,8 +277,9 @@ jobs:
           # A truncated list would read as "not open elsewhere".
           gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,baseRefName,isCrossRepository |
             jq --arg sha "${HEAD_SHA}" 'map(select(.headRefOid == $sha))' > "${RUNNER_TEMP}/open.json"
-          if jq -e 'any(.[]; .isCrossRepository | not)' "${RUNNER_TEMP}/open.json" > /dev/null; then
-            echo "::notice::${HEAD_SHA} is also open from this repository, whose own run publishes for it"
+          if jq -e --arg default "${DEFAULT_BRANCH}" 'any(.[]; .baseRefName == $default and (.isCrossRepository | not))' \
+            "${RUNNER_TEMP}/open.json" > /dev/null; then
+            echo "::notice::${HEAD_SHA} is also open into ${DEFAULT_BRANCH} from this repository, whose own run publishes for it"
             exit 0
           fi
           elsewhere=$(jq --arg default "${DEFAULT_BRANCH}" 'any(.[]; .baseRefName != $default)' "${RUNNER_TEMP}/open.json")
