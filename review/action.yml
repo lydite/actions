@@ -72,12 +72,6 @@ inputs:
       of posting it, for a job whose token cannot write or a step that posts it
     required: false
     default: ""
-  event:
-    description: >
-      a pull_request payload naming the pull request, for a run another event
-      started; empty reads the run's own
-    required: false
-    default: ""
   token:
     description: the token the commit status is written with
     required: false
@@ -102,7 +96,6 @@ runs:
         BASE: ${{ inputs.base }}
         REPORTS: ${{ inputs.reports }}
         STATUS_OUT: ${{ inputs.status-out }}
-        EVENT: ${{ inputs.event }}
         GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
@@ -112,9 +105,6 @@ runs:
         fi
         if [ -n "${STATUS_OUT}" ]; then
           args+=(--status-out "${STATUS_OUT}")
-        fi
-        if [ -n "${EVENT}" ]; then
-          args+=(--event "${EVENT}")
         fi
         if [ -n "${BASE_BRANCH}" ]; then
           args+=(--base-branch "${BASE_BRANCH}")

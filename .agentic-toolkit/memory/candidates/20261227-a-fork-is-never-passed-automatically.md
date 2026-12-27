@@ -1,7 +1,7 @@
 ---
 about: ".github/workflows/lydite-fork-publish.yml"
 saw:
-  - "the header, the hold job and the status step"
+  - "the header and the status step"
 ---
 
 `lydite-fork-publish.yml` never posts a pass. A pass is a commit status, so one measured for the default

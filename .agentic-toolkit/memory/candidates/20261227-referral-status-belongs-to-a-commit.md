@@ -1,7 +1,7 @@
 ---
 about: ".github/workflows/lydite-fork-publish.yml, .github/workflows/lydite-clearance.yml"
 saw:
-  - "the hold and fork-publish jobs, and lydite's source/cli/internal/clearance/decide.go"
+  - "the fork-publish job, and lydite's source/cli/internal/clearance/decide.go"
 ---
 
 `lydite/referral` is a commit status, so every pull request open at one commit shows the same one,

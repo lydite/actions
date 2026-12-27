@@ -1,17 +1,15 @@
-# Publishes what `lydite.yml` could not say about a pull request from a fork:
-# the `lydite/referral` status and the standing comment. A fork gets no review
-# threads.
+# Decides and publishes the referral for a pull request from a fork, which
+# `lydite.yml` cannot: the `lydite/referral` status and the standing comment. A
+# fork gets no review threads.
 #
 # GitHub gives a `pull_request` run from a fork a read-only token and no OIDC
 # token, so that run renders and posts nothing. A caller wires this to
-# `workflow_run` and `pull_request_target`, whose runs hold the permissions the
-# caller grants and execute the default branch's own copy of the workflow file:
+# `pull_request_target`, whose run holds the permissions the caller grants and
+# executes the base repository's own copy of the workflow file, so a fork can
+# neither change nor stop it:
 #
 #   on:
-#     workflow_run:
-#       workflows: [lydite]     # the `name:` of the workflow calling lydite.yml
-#       types: [completed]
-#     pull_request_target:      # makes a fork's new commit pending
+#     pull_request_target:
 #       types: [opened, reopened, synchronize]
 #   jobs:
 #     publish:
@@ -21,53 +19,37 @@
 #         statuses: write
 #         pull-requests: write
 #
-# `fork-publish` can write, so it takes nothing from the fork on trust:
+# `pull_request_target` is dangerous to a job that runs the change with its write
+# token. This one never does, and takes nothing from the fork on trust:
 #
-#   - The pull request and its head come from GitHub, never from an artifact,
-#     and both are read again just before the status is posted.
-#   - The verdict is computed here, from the diff and the base commit's
-#     exemptions. The head tree is read, never built or executed. The fork's
+#   - The head tree is read, never built or executed, and is handed no credential.
+#   - The verdict comes from the diff and the base commit's exemptions. The fork's
 #     scan is not passed as evidence, so a `versions: patch-and-minor` exemption
 #     never holds and a dependency bump from a fork is referred.
 #   - The comment shows the referral alone. The fork's scan, test and mutation
 #     results are its own claims, because it controls the workflow that writes
 #     those reports and the code its suites run, so none of its artifacts is
-#     downloaded and the comment links to its run.
+#     downloaded and the comment links to its checks.
 #
-# No job here ever posts a pass. A status belongs to a commit, whichever pull
-# requests it is open in, so a pass measured for one branch would also show on
-# another the fork opens the commit into. So a fork's pull request always waits
-# for one `/lydite clear`, which acts only on a pending status, and an exemption
-# that covers the change says so in the comment:
+# This never posts a pass. A status belongs to a commit, whichever pull requests it
+# is open in, so a pass measured for one branch would also show on another the fork
+# opens the commit into. So a fork's pull request always waits for one
+# `/lydite clear`, and an exemption that covers the change says so in the comment.
+# A gate that failed cannot be cleared: the change is split and pushed as a new
+# commit.
 #
-#   - `hold` makes a commit with no `lydite/referral` pending, so a run that never
-#     completes and a base nothing is measured against can both be cleared. It
-#     changes no status that exists. A commit that still says it is not measured
-#     has not been through the isolation gate: the fork's own workflow decides
-#     whether its lydite run completes.
-#   - `fork-publish` measures the commit against the default branch and posts
-#     pending, or a failure when the isolation gate fails. That failure cannot be
-#     cleared, so the change is split and pushed as a new commit.
-#   - A commit that is also open from this repository is left to its own run.
+# Three statuses that already stand on a commit are left alone:
 #
-# `lydite` refuses a clearance written before the status it would clear. A push
-# that lands while a maintainer reads is ruled out by naming the commit, as
-# `/lydite clear <sha>`.
+#   - any status on a commit that is also open from this repository, whose own run
+#     publishes for it;
+#   - a clearance, unless the gate fails for this pull request's branch;
+#   - a failure.
 #
 # A clearance counts for the commit in every pull request it is open in, and so
 # does the verdict of this repository's own run.
 #
-# Any lydite run of a fork that completes after `/lydite clear` asks for it again
-# on that commit: the first run, a re-run, or one started by reopening the pull
-# request. Clear once the run has completed and its status is posted.
-#
-# `hold` needs `pull_request_target` because a `pull_request` run from a fork has
-# a read-only token and cannot post. That trigger is dangerous to a job that
-# checks out or runs the change with its write token. `hold` does neither: it
-# reads only the event and the commit's statuses, and can write only statuses.
-#
-# There is no relay: it admits a run by a `ref` that is the pull request's, and
-# a `workflow_run` run carries the default branch's. Everything is posted as
+# There is no relay: it admits a run by a `ref` that is the pull request's, and a
+# `pull_request_target` run carries the base branch's. Everything is posted as
 # github-actions[bot].
 #
 # Nothing here interpolates an expression into a `run:` body. Every value
@@ -89,59 +71,14 @@ on:
         default: latest
 
 jobs:
-  hold:
-    name: hold
+  fork-publish:
+    name: fork publish
     if: >-
       github.event_name == 'pull_request_target' &&
       github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      statuses: write
-    steps:
-      - shell: bash
-        env:
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          referrals() {
-            gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/statuses?per_page=100" |
-              jq -s 'add | map(select(.context == "lydite/referral"))' > "${RUNNER_TEMP}/statuses.json"
-          }
-          post() {
-            gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-              -f "state=$1" \
-              -f context=lydite/referral \
-              -f "description=$2" \
-              -f "target_url=$3" \
-              --silent
-          }
-          referrals
-          if [ "$(jq length "${RUNNER_TEMP}/statuses.json")" -gt 0 ]; then
-            echo "::notice::${HEAD_SHA} already has a lydite/referral, which this job leaves alone"
-            exit 0
-          fi
-          post pending "not measured yet, and a fork's change needs a maintainer - comment /lydite clear once its lydite run has completed" ""
-          # Anything under that pending is a verdict posted since the first read, and
-          # a failure must not become one that can be cleared.
-          referrals
-          if [ "$(jq length "${RUNNER_TEMP}/statuses.json")" -gt 1 ]; then
-            post "$(jq -r '.[1].state' "${RUNNER_TEMP}/statuses.json")" \
-              "$(jq -r '.[1].description // ""' "${RUNNER_TEMP}/statuses.json")" \
-              "$(jq -r '.[1].target_url // ""' "${RUNNER_TEMP}/statuses.json")"
-          fi
-
-  fork-publish:
-    name: fork publish
-    # A same-repository run published for itself. `action_required` is a run
-    # waiting for a maintainer to approve it, which has measured nothing.
-    if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.head_repository.full_name != github.repository &&
-      github.event.workflow_run.conclusion != 'action_required'
+    # No `concurrency`. A group is shared by every workflow of a repository, the
+    # ones a fork's pull request brings included, so a fork could take it and keep
+    # this job from running.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -149,40 +86,11 @@ jobs:
       statuses: write
       pull-requests: write
     steps:
-      # `workflow_run.pull_requests` is empty for a fork, so the pull request is
-      # looked up by head branch and base, of which GitHub allows one open at a
-      # time, and has to stand at the commit the run measured.
-      - id: pr
-        shell: bash
-        env:
-          REPO: ${{ github.repository }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
-          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          EVENT: ${{ runner.temp }}/lydite-event.json
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api -X GET "repos/${REPO}/pulls" -f state=open \
-            -f "base=${DEFAULT_BRANCH}" -f "head=${HEAD_OWNER}:${HEAD_BRANCH}" |
-            jq --arg sha "${HEAD_SHA}" --arg repo "${HEAD_REPO}" \
-              '.[] | select(.head.sha == $sha and .head.repo.full_name == $repo) | {number, pull_request: .}' \
-              > "${EVENT}"
-          if [ ! -s "${EVENT}" ]; then
-            echo "::notice::no open pull request into ${DEFAULT_BRANCH} stands at ${HEAD_SHA}, so nothing is measured"
-            exit 0
-          fi
-          jq -r '"number=\(.number)", "base-sha=\(.pull_request.base.sha)"' "${EVENT}" >> "${GITHUB_OUTPUT}"
-
-      # Read, never executed, in a job that can write: `allow-unsafe-pr-checkout`
-      # is GitHub's opt-in for exactly this checkout, and the tree is handed no
-      # credential.
-      - if: steps.pr.outputs.number != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # `allow-unsafe-pr-checkout` is GitHub's opt-in for reading a fork's tree in
+      # a job that can write.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
           allow-unsafe-pr-checkout: true
@@ -191,52 +99,34 @@ jobs:
       # fetches the base branch first, which a private repository refuses to a
       # checkout with no credential.
       - id: base
-        if: steps.pr.outputs.number != ''
         shell: bash
         env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
-          sha=$(git merge-base HEAD "origin/${DEFAULT_BRANCH}")
+          sha=$(git merge-base HEAD "origin/${BASE_BRANCH}")
           echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
 
-      - if: steps.pr.outputs.number != ''
-        uses: lydite/actions/setup@v1
+      - uses: lydite/actions/setup@v1
         with:
           version: ${{ inputs.lydite-version }}
 
-      - if: steps.pr.outputs.number != ''
-        uses: lydite/actions/review@v1
+      - uses: lydite/actions/review@v1
         with:
           dir: ${{ inputs.dir }}
           base: ${{ steps.base.outputs.sha }}
-          event: ${{ runner.temp }}/lydite-event.json
           status-out: ${{ runner.temp }}/lydite-status.json
           upload-reports: "false"
 
-      # The pull request is read again just before posting, because the author can
-      # close, retarget or push to it while the job runs. Whether the commit is open
-      # from this repository is matched by commit, because the status is.
       - id: status
-        if: steps.pr.outputs.number != ''
         shell: bash
         env:
           REPO: ${{ github.repository }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          NUMBER: ${{ steps.pr.outputs.number }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           STATUS_FILE: ${{ runner.temp }}/lydite-status.json
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/${REPO}/pulls/${NUMBER}" > "${RUNNER_TEMP}/pull.json"
-          now=$(jq -r '"\(.state) \(.head.sha) \(.base.ref)"' "${RUNNER_TEMP}/pull.json")
-          if [ "${now}" != "open ${HEAD_SHA} ${DEFAULT_BRANCH}" ]; then
-            echo "::notice::#${NUMBER} was closed, pushed to or retargeted while this ran, so nothing is published for ${HEAD_SHA}"
-            exit 0
-          fi
-          state=$(jq -r '.state' "${STATUS_FILE}")
-          description=$(jq -r '.description' "${STATUS_FILE}")
           # A truncated list would read as "not open from this repository".
           gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,isCrossRepository > "${RUNNER_TEMP}/open.json"
           if jq -e --arg sha "${HEAD_SHA}" 'any(.[]; .headRefOid == $sha and (.isCrossRepository | not))' \
@@ -244,10 +134,18 @@ jobs:
             echo "::notice::${HEAD_SHA} is also open from this repository, whose own run publishes for it"
             exit 0
           fi
+          state=$(jq -r '.state' "${STATUS_FILE}")
+          description=$(jq -r '.description' "${STATUS_FILE}")
           held=""
           if [ "${state}" = success ]; then
             held="an exemption covers it, but a change from a fork needs a maintainer - comment /lydite clear"
             state=pending description="${held}"
+          fi
+          standing=$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/status?per_page=100" \
+            --jq '.statuses[] | select(.context == "lydite/referral") | .state')
+          if [ "${state}" = pending ] && { [ "${standing}" = success ] || [ "${standing}" = failure ]; }; then
+            echo "::notice::lydite/referral is already ${standing} on ${HEAD_SHA}, which stands"
+            exit 0
           fi
           gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
             -f "state=${state}" \
@@ -266,24 +164,23 @@ jobs:
           DIR: ${{ inputs.dir }}
           HELD: ${{ steps.status.outputs.held }}
           REPORTS: ${{ runner.temp }}/reports
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CHECKS_URL: ${{ github.event.pull_request.html_url }}/checks
         run: |
           set -euo pipefail
           mkdir -p "${REPORTS}/lydite-reports-referral"
-          jq --arg held "${HELD}" --arg run "not shown for a fork, see its own run: ${RUN_URL}" \
+          jq --arg held "${HELD}" --arg checks "not shown for a fork, see its own checks: ${CHECKS_URL}" \
             'if $held == "" then .
              elif any(.rows[]; .label == "referral") | not then error("the review has no referral row")
              else
                .verdict = "refer"
                | (.rows[] | select(.label == "referral")) |= (.status = "refer" | .value = $held)
              end
-             | .rows += [{status: "context", label: "scan, test and mutation", value: $run}]' \
+             | .rows += [{status: "context", label: "scan, test and mutation", value: $checks}]' \
             "${DIR%/}/.lydite-reports/review.json" > "${REPORTS}/lydite-reports-referral/review.json"
 
       - if: steps.status.outputs.posted == 'true'
         uses: lydite/actions/publish@v1
         with:
           reports: ${{ runner.temp }}/reports
-          pull-request: ${{ steps.pr.outputs.number }}
-          base: ${{ steps.pr.outputs.base-sha }}
-          event: ${{ runner.temp }}/lydite-event.json
+          pull-request: ${{ github.event.pull_request.number }}
+          base: ${{ github.event.pull_request.base.sha }}

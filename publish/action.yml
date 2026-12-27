@@ -67,12 +67,6 @@ inputs:
       job summary instead, for a job whose token cannot write
     required: false
     default: "true"
-  event:
-    description: >
-      a pull_request payload naming the pull request, for a run another event
-      started; empty reads the run's own
-    required: false
-    default: ""
   token:
     description: the token the fallback path posts with
     required: false
@@ -332,7 +326,6 @@ runs:
       env:
         REPORTS: ${{ steps.render.outputs.dirs }}
         OPS: ${{ runner.temp }}/lydite-threads.json
-        EVENT: ${{ inputs.event }}
         GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
@@ -340,9 +333,6 @@ runs:
         while IFS= read -r dir; do
           [ -n "${dir}" ] && args+=(--reports "${dir}")
         done <<< "${REPORTS}"
-        if [ -n "${EVENT}" ]; then
-          args+=(--event "${EVENT}")
-        fi
         lydite threads "${args[@]}" --ops "${OPS}"
 
     # The same three-way sort the comment's relay step makes, with one
@@ -416,7 +406,6 @@ runs:
       env:
         REPORTS: ${{ steps.render.outputs.dirs }}
         OPS: ${{ runner.temp }}/lydite-threads.json
-        EVENT: ${{ inputs.event }}
         GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
@@ -424,7 +413,4 @@ runs:
         while IFS= read -r dir; do
           [ -n "${dir}" ] && args+=(--reports "${dir}")
         done <<< "${REPORTS}"
-        if [ -n "${EVENT}" ]; then
-          args+=(--event "${EVENT}")
-        fi
         lydite threads "${args[@]}" --ops "${OPS}" --apply

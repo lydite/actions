@@ -90,16 +90,12 @@ read as a repository whose mutants all died — see lydite/lydite#171 for what t
 
 GitHub gives a `pull_request` run from a fork a read-only token and no OIDC token, whatever
 `permissions:` ask for. So on a fork `lydite.yml` runs every check and posts nothing: the comment goes
-to the job summary, and a notice says publishing is deferred. To publish it, add a second workflow on
-your default branch:
+to the job summary. To publish the referral, add a second workflow on your default branch:
 
 ```yaml
 name: lydite-fork-publish
 on:
-  workflow_run:
-    workflows: [lydite]      # the `name:` of the workflow that calls lydite.yml
-    types: [completed]
-  pull_request_target:       # makes a fork's new commit pending; runs none of its code
+  pull_request_target:       # can write, and runs none of the fork's code
     types: [opened, reopened, synchronize]
 
 jobs:
@@ -117,31 +113,24 @@ requests, which publish for themselves.
 - **Without it, a fork's pull request never gets `lydite/referral`**, so it cannot merge where that
   status is required.
 - **A fork's pull request always needs one `/lydite clear`** from someone with write access, even when an
-  exemption covers it. Its commit is pending from the moment it is opened or pushed, so that also covers a
-  run that never completes, and a pull request into another branch, which nothing measures. The comment
-  needs the workflow that calls `lydite-clearance.yml`. A pull request that is open when you add this
-  workflow has to be reopened or pushed to.
+  exemption covers it. The status is posted from the diff as soon as the pull request is opened or pushed
+  to, whether or not the fork's own checks run. The comment needs the workflow that calls
+  `lydite-clearance.yml`. A pull request that is open when you add this workflow has to be reopened or
+  pushed to.
 - **Name the commit you read**, as `/lydite clear <sha>`. A plain `/lydite clear` acts on the newest commit,
   which the fork can push while you read.
-- **A status that still says "not measured yet" has not been through the isolation gate.** The fork's own
-  workflow decides whether its lydite run completes, so look at `.lydite/exemptions.yml` yourself before
-  you clear one.
 - **A change that fails the isolation gate cannot be cleared.** One that edits `.lydite/exemptions.yml`
-  together with other files, measured against the default branch, has to be split and pushed as a new
-  commit.
-- **The referral is computed again, from the diff.** Nothing the fork uploaded reaches it, its scan
+  together with other files has to be split and pushed as a new commit.
+- **The referral is computed from the diff alone.** Nothing the fork uploaded reaches it, its scan
   included, so a `versions: patch-and-minor` exemption never holds and a dependency bump from a fork is
   referred.
-- **The comment shows the referral alone**, with a link to the fork's own run for its scan, test and
+- **The comment shows the referral alone**, with a link to the fork's own checks for its scan, test and
   mutation results. A fork controls both the workflow that writes those reports and the code its suites
   run, and either can forge them, so nothing repeats them under the bot's name. A fork gets no review
   threads either. Every check still runs on the fork's pull request.
 - **The status belongs to the commit, not to the pull request.** A clearance counts in every pull request
-  the commit is open in, whatever its base. A commit also open from this repository is left to its own
-  run, whose verdict counts for the fork's pull request too.
-- **Any lydite run of a fork that completes after `/lydite clear` asks for it again on that commit**:
-  the first run, a re-run, or one started by reopening the pull request. Clear once the run has
-  completed and its status is posted.
+  the commit is open in, whatever its base, unless the isolation gate fails for that one. A commit also
+  open from this repository is left to its own run, whose verdict counts for the fork's pull request too.
 - **Everything is posted as `github-actions[bot]`**: the relay admits only runs on a pull request's ref.
 
 ## Recording the baseline, after the merge
