@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -579,7 +580,7 @@ class ForkPublish(Case):
 
     REVIEW = {"command": "review", "verdict": "refer"}
 
-    def gather(self, artifacts, elsewhere="false", held="", review=REVIEW):
+    def gather(self, artifacts, elsewhere="false", held="", review=REVIEW, events="[]"):
         source = self.tmp / "artifacts"
         for name, files in artifacts.items():
             for file, content in files.items():
@@ -587,13 +588,15 @@ class ForkPublish(Case):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content)
         # gh run download <id> --repo <repo> --name <name> --dir <dir>
-        self.stub("gh", f'[ -d "{source}/$7" ] || exit 1; cp -R "{source}/$7/." "$9"')
+        self.stub("gh", f'if [ "$1" = api ]; then {f"echo {shlex.quote(events)}" if events else "exit 1"}; exit; fi; '
+                        f'[ -d "{source}/$7" ] || exit 1; cp -R "{source}/$7/." "$9"')
         reports = self.work / ".lydite-reports"
         reports.mkdir()
         (reports / "review.json").write_text(json.dumps(review))
         (reports / "committed.json").write_text('{"command": "review", "verdict": "pass"}')
         out = self.temp / "reports"
         done = self.run_step(by_id(self.steps, "gather"), REPO="acme/app", RUN_ID="1", DIR=".",
+                             NUMBER="7", RUN_CREATED="2026-01-02T00:00:00Z",
                              REPORTS=str(out), ELSEWHERE=elsewhere, HELD=held)
         self.assertEqual(done.returncode, 0, done.stderr)
         return out
@@ -665,6 +668,18 @@ class ForkPublish(Case):
             directory = out / f"lydite-reports-{name}"
             self.assertTrue(directory.is_dir())
             self.assertEqual(list(directory.glob("*.json")), [])
+
+    def test_a_run_created_before_the_pull_request_was_retargeted_has_no_section(self):
+        scan = {"lydite-reports-scan": {"scan.json": "{}"}}
+        event = {"event": "base_ref_changed", "created_at": "2026-01-01T00:00:00Z"}
+        for name, events, shown in (("before the run", [event], True),
+                                    ("after the run", [event, {**event, "created_at": "2026-01-03T00:00:00Z"}], False),
+                                    ("unreadable", None, False)):
+            with self.subTest(name):
+                self.setUp()
+                out = self.gather(scan, events=events and json.dumps(events))
+                self.assertEqual((out / "lydite-reports-scan/scan.json").exists(), shown)
+                self.assertTrue((out / "lydite-reports-referral/review.json").exists())
 
     def test_a_run_that_may_be_another_bases_leaves_every_section_but_the_referral_empty(self):
         out = self.gather({"lydite-reports-scan": {"scan.json": "{}"}}, elsewhere="true")

@@ -291,8 +291,9 @@ jobs:
       # One directory per section `lydite.yml` renders, whatever else the fork
       # uploaded. One whose report never arrived stays empty, which the comment
       # renders as a section saying so. The run is matched to the pull request by
-      # commit alone, so for a commit also open into another base it may have
-      # measured against that base, and none of its reports is downloaded.
+      # commit alone, so when the commit is also open into another base, or the
+      # pull request was retargeted after the run was created, it may have measured
+      # against another base, and none of its reports is downloaded.
       #
       # Each document is rebuilt from the keys lydite writes, matched exactly:
       # lydite's decoder matches keys without regard to case, so a `Rows` or
@@ -316,6 +317,8 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_CREATED: ${{ github.event.workflow_run.created_at }}
+          NUMBER: ${{ steps.pr.outputs.number }}
           DIR: ${{ inputs.dir }}
           ELSEWHERE: ${{ steps.status.outputs.elsewhere }}
           HELD: ${{ steps.status.outputs.held }}
@@ -323,13 +326,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "${ELSEWHERE}" = true ]; then
-            echo "::warning::the commit is open into another base too, so the run's reports cannot be attributed to one"
+          retargeted=$(gh api --paginate "repos/${REPO}/issues/${NUMBER}/events?per_page=100" |
+            jq -s --arg created "${RUN_CREATED}" \
+              'add | any(.[]; .event == "base_ref_changed" and .created_at >= $created)') || retargeted=unknown
+          if [ "${ELSEWHERE}" = true ] || [ "${retargeted}" != false ]; then
+            withheld=true
+            echo "::warning::the run may have measured the commit against another base, so its reports are left out"
+          else
+            withheld=false
           fi
           for name in scan test mutation; do
             dir="${REPORTS}/lydite-reports-${name}"
             mkdir -p "${dir}"
-            if [ "${ELSEWHERE}" = true ]; then
+            if [ "${withheld}" = true ]; then
               continue
             fi
             gh run download "${RUN_ID}" --repo "${REPO}" --name "lydite-reports-${name}" --dir "${dir}" ||
