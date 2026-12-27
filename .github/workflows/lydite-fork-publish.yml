@@ -12,7 +12,7 @@
 #       workflows: [lydite]     # the `name:` of the workflow calling lydite.yml
 #       types: [completed]
 #     pull_request_target:      # holds a fork's commit until it is measured or cleared
-#       types: [opened, reopened, synchronize, edited]
+#       types: [opened, reopened, synchronize, edited, closed]
 #   jobs:
 #     publish:
 #       uses: lydite/actions/.github/workflows/lydite-fork-publish.yml@v1
@@ -45,14 +45,23 @@
 #
 #   - A gate that failed against the default branch cannot be cleared. It stands
 #     while the commit is open into that branch, until the change is split.
-#   - A status on a commit open from this repository into the same base is left to
-#     the run of that pull request, so a fork cannot reset it.
+#     `fork-publish` marks every status it posts with the verdict it measured, as
+#     `#lydite-default=<state>` on the URL, and `hold` puts a failure back by the
+#     newest mark and never by a failure another run posted.
+#   - A commit that is also open from this repository is not blocked by a fork. A
+#     status is left to its own run when both target the same base, a failure its
+#     own run posted stands, and a failure measured for the fork is posted as
+#     pending, so it can be cleared.
 #
 # What sharing a status leaves:
 #
 #   - An earlier pass shows for the seconds until `hold` runs.
 #   - A pass is posted as pending while the commit is open into another branch.
 #   - A clearance given while the commit is open into two branches counts for both.
+#   - A pass this repository's own run measures into one branch shows on a fork's
+#     pull request into another.
+#   - A fork that opens a commit of this repository into another branch puts it back
+#     to pending, again each time it reopens that pull request.
 #
 # `hold` needs `pull_request_target` because a `pull_request` run from a fork has
 # a read-only token and cannot post. That trigger is dangerous to a job that
@@ -109,10 +118,9 @@ jobs:
       statuses: write
       pull-requests: read
     steps:
-      # A failure is looked for in the commit's whole history, because a pending or
-      # a clearance for another branch can stand on top of it.
       - shell: bash
         env:
+          ACTION: ${{ github.event.action }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
@@ -120,38 +128,72 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          post() {
+            gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
+              -f "state=$1" \
+              -f context=lydite/referral \
+              -f "description=$2" \
+              -f "target_url=$3" \
+              --silent
+          }
+          # A read that fails must not leave an earlier pass standing.
+          if [ "${ACTION}" != closed ]; then
+            trap 'post pending "the open pull requests could not be read - comment /lydite clear" ""' ERR
+          fi
           # A truncated list would read as "not open elsewhere".
           gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,baseRefName,isCrossRepository |
             jq --arg sha "${HEAD_SHA}" 'map(select(.headRefOid == $sha))' > "${RUNNER_TEMP}/open.json"
           gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/statuses?per_page=100" |
             jq -s 'add | map(select(.context == "lydite/referral"))' > "${RUNNER_TEMP}/statuses.json"
+          # What the rules below read. `measured` is the newest verdict against the
+          # default branch, which `fork-publish` marks on the status it posts.
+          jq --arg base "${BASE_BRANCH}" --arg default "${DEFAULT_BRANCH}" --arg action "${ACTION}" \
+            --slurpfile statuses "${RUNNER_TEMP}/statuses.json" '
+            def verdict: (.target_url // "") | capture("#lydite-default=(?<v>[a-z]+)$").v;
+            . as $open | $statuses[0] as $all | {
+              standing: ($all[0].state // "none"),
+              standing_marked: ([$all[0] // {} | verdict] | length > 0),
+              measured: ([$all[] | verdict][0] // "none"),
+              measured_url: ([$all[] | select([verdict] | length > 0) | .target_url][0] // ""),
+              open: ($open | length > 0),
+              ours: any($open[]; .isCrossRepository | not),
+              ours_same_base: any($open[]; .baseRefName == $base and (.isCrossRepository | not)),
+              into_default: (any($open[]; .baseRefName == $default) or ($action != "closed" and $base == $default))
+            }' "${RUNNER_TEMP}/open.json" > "${RUNNER_TEMP}/facts.json"
+          trap - ERR
+          is() { jq -e --arg value "$2" ".$1 | tostring == \$value" "${RUNNER_TEMP}/facts.json" > /dev/null; }
+
+          # Closing releases only a failure another pull request is left with.
+          if [ "${ACTION}" = closed ] && { ! is standing failure || is open false; }; then
+            exit 0
+          fi
           # With no status at all there would be nothing for `/lydite clear` to act on.
-          if [ "$(jq length "${RUNNER_TEMP}/statuses.json")" -gt 0 ] &&
-            jq -e --arg base "${BASE_BRANCH}" 'any(.[]; .baseRefName == $base and (.isCrossRepository | not))' \
-            "${RUNNER_TEMP}/open.json" > /dev/null; then
+          if [ "${ACTION}" != closed ] && is ours_same_base true && ! is standing none; then
             echo "::notice::${HEAD_SHA} is also open into ${BASE_BRANCH} from this repository, whose own run publishes for it"
+            exit 0
+          fi
+          if is ours true && is standing failure && is standing_marked false; then
+            echo "::notice::the run of this repository's own pull request at ${HEAD_SHA} failed the gate, and that stands"
             exit 0
           fi
           state=pending target_url=""
           description="not measured into this branch - comment /lydite clear"
-          if [ "${BASE_BRANCH}" = "${DEFAULT_BRANCH}" ]; then
+          if [ "${ACTION}" != closed ] && [ "${BASE_BRANCH}" = "${DEFAULT_BRANCH}" ]; then
             description="waiting for lydite to measure this commit - if no run starts, comment /lydite clear"
           fi
-          if [ "${BASE_BRANCH}" = "${DEFAULT_BRANCH}" ] ||
-            jq -e --arg default "${DEFAULT_BRANCH}" 'any(.[]; .baseRefName == $default)' "${RUNNER_TEMP}/open.json" > /dev/null; then
-            failure=$(jq 'map(select(.state == "failure"))[0] // empty' "${RUNNER_TEMP}/statuses.json")
-            if [ -n "${failure}" ]; then
-              state=failure
-              description=$(jq -r '.description' <<< "${failure}")
-              target_url=$(jq -r '.target_url // ""' <<< "${failure}")
+          if is into_default true && is measured failure; then
+            target_url=$(jq -r .measured_url "${RUNNER_TEMP}/facts.json")
+            if is ours true; then
+              description="the isolation gate failed against the default branch - split the change or comment /lydite clear"
+            else
+              state=failure description="the isolation gate failed against the default branch - split the change"
             fi
           fi
-          gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-            -f "state=${state}" \
-            -f context=lydite/referral \
-            -f "description=${description}" \
-            -f "target_url=${target_url}" \
-            --silent
+          # GitHub takes 1000 statuses for a commit and refuses the rest, so one that
+          # changes nothing is not posted.
+          if ! is standing "${state}"; then
+            post "${state}" "${description}" "${target_url}" || { sleep 5; post "${state}" "${description}" "${target_url}"; }
+          fi
 
   fork-publish:
     name: fork publish
@@ -263,6 +305,7 @@ jobs:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           STATUS_FILE: ${{ runner.temp }}/lydite-status.json
           EXEMPTIONS_CHANGED: ${{ steps.base.outputs.exemptions-changed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -282,6 +325,9 @@ jobs:
             echo "::notice::${HEAD_SHA} is also open into ${DEFAULT_BRANCH} from this repository, whose own run publishes for it"
             exit 0
           fi
+          ours=$(jq 'any(.[]; .isCrossRepository | not)' "${RUNNER_TEMP}/open.json")
+          gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/statuses?per_page=100" |
+            jq -s 'add | map(select(.context == "lydite/referral"))' > "${RUNNER_TEMP}/statuses.json"
           elsewhere=$(jq --arg default "${DEFAULT_BRANCH}" 'any(.[]; .baseRefName != $default)' "${RUNNER_TEMP}/open.json")
           held=""
           if [ "${state}" = success ]; then
@@ -291,21 +337,33 @@ jobs:
               held="also open into another branch, where it is not measured - comment /lydite clear"
             elif [ "${EXEMPTIONS_CHANGED}" = true ]; then
               held="exemptions changed since this branched - update the branch or comment /lydite clear"
+            elif [ "$(jq length "${RUNNER_TEMP}/statuses.json")" -ge 900 ]; then
+              # GitHub refuses the 1000th and later, and a pass that `hold` could no
+              # longer withdraw would stand for any branch.
+              held="too many statuses on this commit - push a new one or comment /lydite clear"
             fi
+          elif [ "${state}" = failure ] && [ "${ours}" = true ]; then
+            held="the isolation gate failed against the default branch - split the change or comment /lydite clear"
           fi
+          mark="#lydite-default=${state}"
           if [ -n "${held}" ]; then
             state=pending description="${held}"
           fi
-          gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-            -f "state=${state}" \
-            -f "context=$(jq -r '.context' "${STATUS_FILE}")" \
-            -f "description=${description}" \
-            -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
-            --silent
+          if ! jq -e --arg state "${state}" --arg description "${description}" --arg mark "${mark}" \
+            '.[0] // {} | .state == $state and .description == $description and (.target_url // "" | endswith($mark))' \
+            "${RUNNER_TEMP}/statuses.json" > /dev/null; then
+            gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
+              -f "state=${state}" \
+              -f "context=$(jq -r '.context' "${STATUS_FILE}")" \
+              -f "description=${description}" \
+              -f "target_url=${RUN_URL}${mark}" \
+              --silent
+          fi
           printf '%s\n' "posted=true" "held=${held}" >> "${GITHUB_OUTPUT}"
 
-      # A pass that was posted as pending is written as a referral, so the comment
-      # and the status agree. The `context` row never votes.
+      # A verdict that was posted as pending is written as a referral, so the comment
+      # and the status agree. A gate that failed keeps its own row. The `context`
+      # row never votes.
       - id: gather
         if: steps.status.outputs.posted == 'true'
         shell: bash
@@ -318,7 +376,9 @@ jobs:
           set -euo pipefail
           mkdir -p "${REPORTS}/lydite-reports-referral"
           jq --arg held "${HELD}" --arg run "not shown for a fork, see its own run: ${RUN_URL}" \
-            'if $held == "" then . else
+            'if $held == "" then .
+             elif any(.rows[]; .label == "referral") | not then error("the review has no referral row")
+             else
                .verdict = "refer"
                | (.rows[] | select(.label == "referral")) |= (.status = "refer" | .value = $held)
              end

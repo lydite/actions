@@ -144,6 +144,10 @@ jobs:
         shell: bash
         run: echo "::notice::no evidence-artifact-id was passed, so every version bump is referred; the header of lydite-referral-publish.yml shows how to pass one"
 
+      - if: inputs.surfaces-artifact-id == ''
+        shell: bash
+        run: echo "::notice::no surfaces-artifact-id was passed, so the surface of an opted-in Rust component is reported as uncomputable; the header of lydite-referral-publish.yml shows how to pass one"
+
       # Best-effort: the split this workflow's header describes is opt-in. An
       # empty ID is skipped, because the action answers it by downloading every
       # artifact of the run.

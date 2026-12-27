@@ -100,7 +100,7 @@ on:
     workflows: [lydite]      # the `name:` of the workflow that calls lydite.yml
     types: [completed]
   pull_request_target:       # holds a fork's commit until it is measured or cleared; runs none of its code
-    types: [opened, reopened, synchronize, edited]
+    types: [opened, reopened, synchronize, edited, closed]
 
 jobs:
   publish:
@@ -133,7 +133,9 @@ requests, which publish for themselves.
 - **The status belongs to the commit, not to the pull request.** An earlier pass still shows for the
   seconds until the `hold` job runs, and a clearance given while the commit is open into two branches
   counts for both. A commit also open from this repository is left to its own run when both target the same
-  branch. When they target different ones, it goes back to pending until someone comments `/lydite clear`.
+  branch. When they target different ones, a fork's pull request puts it back to pending each time it is
+  opened or reopened, one `/lydite clear` passes it again, and a pass from this repository's own run into
+  one branch shows on the fork's pull request into the other.
 - **Any lydite run of a fork that completes after `/lydite clear` asks for it again on that commit**:
   the first run, a re-run, or one started by reopening the pull request. Clear once the run has
   completed and its status is posted.
