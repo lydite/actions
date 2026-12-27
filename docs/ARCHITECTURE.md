@@ -10,8 +10,8 @@ This repository is how `lydite` runs in GitHub Actions. Each composite action wr
 and the reusable workflows join the actions into the jobs a consumer calls. What a check means, and what
 a comment says, is decided in the `lydite` binary; this repository decides which job runs a command, with
 which token, and how reports travel between jobs. The one exception is a fork's comment:
-`lydite-fork-publish.yml` adds a row that links to the fork's own run, and rewrites a held pass as a
-referral. So it depends on the keys of a report document and on the label of the `referral` row.
+`lydite-fork-publish.yml` adds a row that links to the fork's own run, and rewrites a pass as a
+referral, because a fork's change always waits for a maintainer. So it depends on the keys of a report document and on the label of the `referral` row.
 
 It is a repository apart from `lydite/lydite` because GitHub checks out the whole repository behind a
 `uses:` on every consumer job, and because the version a consumer pins here is that of the actions'
@@ -38,7 +38,7 @@ The reusable workflows are in `.github/workflows/`:
 - `lydite-referral-publish.yml`: publishes the referral from a comparison another job made.
 - `lydite-fork-publish.yml`: publishes for a fork's pull request, whose own run cannot write. It runs on
   `workflow_run`, once that run completes, and on `pull_request_target`, to make `lydite/referral` pending
-  on a commit a fork brings to a base until it is measured or cleared. Its header names the exceptions.
+  on a fork's new commit.
 
 The other files there are this repository's own CI and release. The headers of
 `ci-orchestration.yml`, `gt-sync.yml` and `dependabot-auto-merge.yml` say that `gt` manages them from
@@ -64,7 +64,7 @@ flowchart LR
   recognises a job by its workflow file, so a job that runs the change's code never shares a file with
   one that may write a gated status through it. (ADR 0051)
 - **Invariant:** `lydite.yml` posts nothing for a fork's pull request, and `lydite-fork-publish.yml` reads
-  none of the fork's artifacts.
+  none of the fork's artifacts and never posts a pass.
 - **Invariant:** a composite action never reaches another action of this repository through `uses:`. Shared
   code is a script called through `github.action_path`, so it comes from the ref the consumer pinned.
   (the header of `fold.sh`)
