@@ -198,39 +198,51 @@ class Publish(Case):
             if step.get("id") not in ("render", "deferred"):
                 self.assertIn("inputs.post == 'true'", step["if"])
 
-    def comment(self, *users, me=None):
-        """Runs the fallback comment step over a pull request whose comments open with the marker."""
+    def comment(self, *users, token="ghs_installation", me=None, fails=False):
+        """Runs the fallback comment step over a pull request whose comments open with the marker.
+
+        Without `me`, `gh api user` fails.
+        """
         marker = "<!-- lydite:results -->"
         page = self.tmp / "comments.json"
         page.write_text(json.dumps([
             {"id": number, "body": f"{marker}\nverdict", "user": user}
             for number, user in enumerate(users, 1)
         ]))
-        # A workflow or app token is refused `gh api user`, with the error body on stdout.
-        whoami = f'echo "{me}"; exit' if me else """echo '{"message":"Forbidden"}'; exit 1"""
+        # `gh api` prints a failed request's error body on stdout.
+        whoami = f'echo "{me}"; exit' if me else """echo '{"message":"Server Error"}'; exit 1"""
         self.stub("gh", f'[ "$2" = user ] && {{ {whoami}; }}\n'
                   'while [ $# -gt 0 ]; do [ "$1" = --jq ] && '
                   f'exec jq -r "$2" "{page}"; shift; done')
         body = self.temp / "lydite-comment.md"
         body.write_text(f"{marker}\nverdict\n")
         step = next(s for s in action_steps("publish/action.yml") if "-X PATCH" in s.get("run", ""))
-        done = self.run_step(step, BODY_FILE=str(body), NUMBER="7", REPO="acme/app")
-        self.assertEqual(done.returncode, 0, done.stderr)
+        done = self.run_step(step, BODY_FILE=str(body), NUMBER="7", REPO="acme/app",
+                             GH_TOKEN=token)
+        self.assertEqual(done.returncode != 0, fails, done.stderr)
         return self.calls.read_text()
 
     def test_the_standing_comment_edited_is_the_bots_not_a_users(self):
         calls = self.comment({"type": "User"}, {"type": "Bot"})
         self.assertIn("-X PATCH repos/acme/app/issues/comments/2 ", calls)
 
-    def test_a_users_comment_opening_with_the_marker_is_left_alone(self):
+    def test_an_installation_token_looks_up_no_user_and_leaves_a_users_comment_alone(self):
         calls = self.comment({"type": "User", "login": "stranger"})
+        self.assertNotIn("gh api user", calls)
         self.assertNotIn("-X PATCH", calls)
         self.assertIn("-X POST repos/acme/app/issues/7/comments", calls)
 
     def test_the_standing_comment_of_a_personal_token_is_its_own_users(self):
         calls = self.comment({"type": "User", "login": "stranger"},
-                             {"type": "User", "login": "owner"}, me="owner")
+                             {"type": "User", "login": "owner"},
+                             token="github_pat_owner", me="owner")
         self.assertIn("-X PATCH repos/acme/app/issues/comments/2 ", calls)
+
+    def test_a_personal_token_whose_user_cannot_be_read_posts_nothing(self):
+        calls = self.comment({"type": "User", "login": "owner"},
+                             token="github_pat_owner", fails=True)
+        self.assertIn("gh api user", calls)
+        self.assertNotIn("-X ", calls)
 
 
 class ForkRun(Case):

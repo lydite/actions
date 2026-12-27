@@ -290,10 +290,16 @@ runs:
         # `pull-requests: write` token above. `lydite publish` writes the
         # marker as the body's first line, which the case statement above has
         # already checked, so nothing lydite posts is lost by asking.
-        # A workflow or app token is refused its user, and gh prints the error
-        # body to stdout, so the failure has to empty the login. `gh api` takes
-        # no --arg, so jq reads the login from the environment.
-        me=$(gh api user --jq .login 2>/dev/null) || me=""
+        #
+        # A workflow or app token is an installation's, which has no user to
+        # look up; GitHub starts those with `ghs_`. For any other token a failed
+        # lookup fails the step, because going on without the login would miss
+        # the token's own comment and post a second verdict. `gh api` takes no
+        # --arg, so jq reads the login from the environment.
+        me=""
+        if [[ "${GH_TOKEN}" != ghs_* ]]; then
+          me=$(gh api user --jq .login)
+        fi
         existing=$(ME="${me}" gh api --paginate \
           "repos/${REPO}/issues/${NUMBER}/comments" \
           --jq "map(select((.user.type == \"Bot\" or .user.login == env.ME) and ((.body // \"\") | startswith(\"${marker}\")))) | .[0].id // empty")
