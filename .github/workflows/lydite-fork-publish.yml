@@ -299,7 +299,9 @@ jobs:
       # `Command` key would otherwise replace what is set here. The command is
       # the section the document was uploaded for, because it picks the section
       # the document renders as. The first row says the section is the fork's
-      # own claim; as `context` it never votes. `findings` is dropped, because each
+      # own claim; as `context` it never votes. lydite writes a row's text into the
+      # comment as it stands, so `<` is escaped: a `</details>` would otherwise end
+      # the section and open one that looks like the referral. `findings` is dropped, because each
       # would open a review thread, which shows a fork's text apart from that row.
       #
       # A pass that was posted as pending is written as a referral, so the comment
@@ -336,7 +338,10 @@ jobs:
             jq --arg name "${name}" --arg source "reported by the fork's own run, not verified" \
               'with_entries(select(.key | IN("verdict", "exit", "duration_ms", "rows", "crashed", "ruleset")))
                | .command = $name
-               | .rows = [{status: "context", label: "source", value: $source}] + (.rows | arrays // [])' \
+               | .rows = [{status: "context", label: "source", value: $source}] +
+                   [.rows | arrays | .[] | objects
+                    | with_entries(select(.key | IN("status", "label", "value", "detail", "log")))
+                    | (.label, .value, .log | strings) |= gsub("<"; "&lt;")]' \
               "${dir}/${name}.json" > "${document}" || rm -f "${document}"
             find "${dir}" -mindepth 1 -maxdepth 1 -name '*.json' -exec rm -rf {} +
             if [ -f "${document}" ]; then

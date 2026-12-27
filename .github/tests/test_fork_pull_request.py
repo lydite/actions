@@ -645,6 +645,13 @@ class ForkPublish(Case):
                 self.setUp()
                 self.assertEqual(self.scan_document({"rows": rows})["rows"], [FORK_SOURCE])
 
+    def test_a_row_cannot_end_its_section_and_open_another(self):
+        forged = "</details><details open><summary>referral</summary>"
+        row = {"status": "fail", "label": forged, "value": forged, "log": forged, "detail": ["a < b"]}
+        escaped = forged.replace("<", "&lt;")
+        self.assertEqual(self.scan_document({"rows": [{**row, "Label": forged}, "not a row"]})["rows"],
+                         [FORK_SOURCE, {**row, "label": escaped, "value": escaped, "log": escaped}])
+
     def test_the_forks_findings_are_dropped(self):
         for findings in ([{"path": "a.go", "line": 1, "message": "m", "anchor": "line"}], "x", None):
             with self.subTest(findings=findings):
