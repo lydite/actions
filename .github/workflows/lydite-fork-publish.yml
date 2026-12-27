@@ -248,9 +248,12 @@ jobs:
       # commit alone, so for a commit also open into another base it may have
       # measured against that base, and none of its reports is downloaded.
       #
-      # Each document's command is set to the section it was uploaded for,
-      # because the command is what picks the section it renders as. Keys are
-      # compared without case, as lydite's own decoder does.
+      # Each document is rebuilt from the keys lydite writes, matched exactly:
+      # lydite's decoder matches keys without regard to case, so a `Rows` or
+      # `Command` key would otherwise replace what is set here. The command is
+      # the section the document was uploaded for, because it picks the section
+      # the document renders as. The first row says the section is the fork's
+      # own claim; as `context` it never votes.
       #
       # `gh run download` writes every archive entry as a plain file, so an
       # artifact cannot plant a symlink for the comment to quote a runner file
@@ -279,8 +282,10 @@ jobs:
             gh run download "${RUN_ID}" --repo "${REPO}" --name "lydite-reports-${name}" --dir "${dir}" ||
               echo "::warning::the run uploaded no readable ${name} report"
             document="${RUNNER_TEMP}/${name}.json"
-            jq --arg name "${name}" \
-              'with_entries(select(.key | ascii_downcase != "command")) | .command = $name' \
+            jq --arg name "${name}" --arg source "reported by the fork's own run, not verified" \
+              'with_entries(select(.key | IN("verdict", "exit", "duration_ms", "rows", "findings", "crashed", "ruleset")))
+               | .command = $name
+               | .rows = [{status: "context", label: "source", value: $source}] + (.rows | arrays // [])' \
               "${dir}/${name}.json" > "${document}" || rm -f "${document}"
             find "${dir}" -mindepth 1 -maxdepth 1 -name '*.json' -exec rm -rf {} +
             if [ -f "${document}" ]; then

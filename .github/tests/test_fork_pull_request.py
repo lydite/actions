@@ -254,6 +254,9 @@ class PostedStatus(Case):
                     self.assertIn(f"-f target_url={url} ", self.calls.read_text())
 
 
+FORK_SOURCE = {"status": "context", "label": "source", "value": "reported by the fork's own run, not verified"}
+
+
 class ForkPublish(Case):
     def setUp(self):
         super().setUp()
@@ -521,9 +524,28 @@ class ForkPublish(Case):
         }
         self.assertEqual(read, {
             "lydite-reports-referral/review.json": {"command": "review", "verdict": "refer"},
-            "lydite-reports-scan/scan.json": {"command": "scan", "verdict": "pass"},
+            "lydite-reports-scan/scan.json": {"command": "scan", "verdict": "pass", "rows": [FORK_SOURCE]},
         })
         self.assertTrue((out / "lydite-reports-scan/scan/gosec.log").is_file())
+
+    def scan_document(self, document):
+        out = self.gather({"lydite-reports-scan": {"scan.json": json.dumps(document)}})
+        return json.loads((out / "lydite-reports-scan/scan.json").read_text())
+
+    def test_the_forks_rows_follow_the_row_saying_they_are_unverified(self):
+        rows = [{"status": "pass", "label": "gosec"}, {"status": "fail", "label": "biome"}]
+        self.assertEqual(self.scan_document({"rows": rows})["rows"], [FORK_SOURCE, *rows])
+
+    def test_only_the_keys_lydite_writes_reach_the_document(self):
+        kept = {"verdict": "pass", "exit": 0, "duration_ms": 1, "findings": [], "crashed": [], "ruleset": {}}
+        document = self.scan_document({**kept, "rows": [], "Rows": [], "ROWS": [], "Verdict": "fail", "other": 1})
+        self.assertEqual(document, {**kept, "command": "scan", "rows": [FORK_SOURCE]})
+
+    def test_rows_that_are_not_a_list_leave_only_the_unverified_row(self):
+        for rows in ("x", 1, {"a": {}}, None):
+            with self.subTest(rows=rows):
+                self.setUp()
+                self.assertEqual(self.scan_document({"rows": rows})["rows"], [FORK_SOURCE])
 
     def test_a_report_that_never_arrived_or_does_not_parse_leaves_an_empty_section(self):
         out = self.gather({"lydite-reports-test": {"test.json": "not json"}})

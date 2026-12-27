@@ -120,8 +120,9 @@ requests, which publish for themselves.
   referred.
 - **The scan, test and mutation sections are the fork's own claims.** A fork controls both the workflow
   that writes those reports and the code its suites run, and either can forge them. Only a workflow
-  edit is referred on that ground. This is accepted because none of the three reaches the status or
-  the referral section.
+  edit is referred on that ground. Each of those sections opens with a row saying so; the review
+  threads carry no such label. This is accepted because none of the three reaches the status or the
+  referral section.
 - **Only pull requests into the default branch are measured.** A status belongs to a commit, so a pass
   for one branch would count on every other. A head also open into another branch is never given a
   pass: it stays pending until someone comments `/lydite clear`.
