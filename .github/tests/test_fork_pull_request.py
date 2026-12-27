@@ -102,6 +102,16 @@ class Review(Case):
         self.assertEqual(self.review(f"{self.REPORT} exit 0").returncode, 0)
         self.assertEqual(target.read_text(), "binary")
 
+    def test_a_report_directory_the_checkout_links_elsewhere_is_not_written_through(self):
+        target = self.temp / "elsewhere"
+        target.mkdir()
+        (target / "review.json").write_text("theirs")
+        reports = self.work / ".lydite-reports"
+        reports.symlink_to(target)
+        self.assertEqual(self.review(f"{self.REPORT} exit 0").returncode, 0)
+        self.assertFalse(reports.is_symlink())
+        self.assertEqual((target / "review.json").read_text(), "theirs")
+
     def test_a_status_is_rendered_from_the_event_given(self):
         self.review(self.REPORT, STATUS_OUT="/s.json", EVENT="/e.json")
         self.assertIn("--publish --status-out /s.json --event /e.json", self.calls.read_text())
