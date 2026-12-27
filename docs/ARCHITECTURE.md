@@ -35,7 +35,8 @@ The reusable workflows are in `.github/workflows/`:
 - `lydite-clearance.yml`: answers a `/lydite` comment.
 - `lydite-referral-publish.yml`: publishes the referral from a comparison another job made.
 - `lydite-fork-publish.yml`: publishes for a fork's pull request, whose own run cannot write. It runs on
-  `workflow_run`, once that run completes.
+  `workflow_run`, once that run completes, and on `pull_request_target`, to post `lydite/referral` as
+  pending on a commit opened into a branch it does not measure.
 
 The other files there are this repository's own CI and release. The headers of
 `ci-orchestration.yml`, `gt-sync.yml` and `dependabot-auto-merge.yml` say that `gt` manages them from

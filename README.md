@@ -99,6 +99,8 @@ on:
   workflow_run:
     workflows: [lydite]      # the `name:` of the workflow that calls lydite.yml
     types: [completed]
+  pull_request_target:       # holds a fork's commit opened into another branch; runs none of its code
+    types: [opened, reopened, synchronize, edited]
 
 jobs:
   publish:
@@ -107,7 +109,7 @@ jobs:
       contents: read
       actions: read          # the fork run's reports
       statuses: write        # the lydite/referral commit status
-      pull-requests: write   # the comment and the review threads
+      pull-requests: write   # the comment
 ```
 
 Inputs: `dir`, `lydite-version`. Pass the same `dir` as to `lydite.yml`. It skips same-repository pull
@@ -115,17 +117,22 @@ requests, which publish for themselves.
 
 - **Without it, a fork's pull request never gets `lydite/referral`**, so it cannot merge where that
   status is required.
+- **A fork's pull request gets to a pass** when an exemption covers it, or by one `/lydite clear` from
+  someone with write access, given after the run has completed. That comment needs the workflow that
+  calls `lydite-clearance.yml`.
 - **The referral is computed again, from the diff.** Nothing the fork uploaded reaches it, its scan
   included, so a `versions: patch-and-minor` exemption never holds and a dependency bump from a fork is
   referred.
 - **The scan, test and mutation sections are the fork's own claims.** A fork controls both the workflow
   that writes those reports and the code its suites run, and either can forge them. Only a workflow
-  edit is referred on that ground. Each of those sections opens with a row saying so, and the
-  message in each review thread opens with the same words. This is accepted because none of the three
-  reaches the status or the referral section.
-- **Only pull requests into the default branch are measured.** The status stays on the commit, so a pass
-  or a clearance still shows if the pull request is retargeted or the commit is opened into another
-  branch. Do not rely on a fork's `lydite/referral` on any other branch: require a review there.
+  edit is referred on that ground. Each of those sections opens with a row saying so. This is accepted
+  because none of the three reaches the status or the referral section.
+- **A fork gets no review threads.** Its findings are in the job log and the reports of its own run.
+- **A pass counts for the default branch only**, the one branch a fork's change is measured against. The
+  status belongs to the commit, so it is replaced by pending when a fork's pull request into another
+  branch is opened, reopened, pushed to or retargeted there. That pull request merges after
+  `/lydite clear`. Retargeting to the default branch asks for one too, or for a push, which measures it.
+  An earlier pass still shows for the seconds until the `hold` job runs.
 - **Any lydite run of a fork that completes after `/lydite clear` asks for it again on that commit**:
   the first run, a re-run, or one started by reopening the pull request. Clear once the run has
   completed and its status is posted.
