@@ -120,9 +120,12 @@ requests, which publish for themselves.
   referred.
 - **The scan, test and mutation sections are the fork's own claims.** A fork controls the workflow that
   wrote them.
-- **Only pull requests into the default branch are published.** A status belongs to a commit, so a pass
-  earned against another base would count on the default branch too. `/lydite clear` still resolves a
-  fork's pull request into another branch.
+- **Only pull requests into the default branch are measured.** A status belongs to a commit, so a pass
+  for one branch would count on every other. A head also open into another branch is never given a
+  pass: it stays pending until someone comments `/lydite clear`.
+- **An earlier pass still shows** between opening that second pull request and this workflow running for
+  it. The workflow that calls `lydite.yml` must not filter `pull_request` by branch, or this one never
+  runs for it.
 - **Everything is posted as `github-actions[bot]`**: the relay admits only runs on a pull request's ref.
 
 ## Recording the baseline, after the merge

@@ -33,10 +33,14 @@
 #     the three reaches the verdict. A fork that edits its workflow to forge one
 #     has changed a workflow file, which the referral refers.
 #
-# Only a pull request into the default branch is published. A commit status
-# belongs to a commit and not to a pull request, so a fork could otherwise earn
-# a pass against some branch its change barely differs from, and carry that pass
-# to a pull request into the default branch from the same commit.
+# Only a pull request into the default branch is measured. A commit status
+# belongs to a commit and not to a pull request, so a pass earned against one
+# branch would count for every other branch the same commit is open into. A head
+# also open into another branch is therefore never given a pass: it is posted as
+# pending, and waits for `/lydite clear`. An earlier pass still shows from the
+# moment the second pull request is opened until this workflow has run for it.
+# It never runs for one the workflow calling lydite.yml does not run on, so that
+# workflow must not filter `pull_request` by branch.
 #
 # There is no relay: it admits a run by a `ref` that is the pull request's, and
 # a `workflow_run` run carries the default branch's. Everything is posted as
@@ -106,7 +110,7 @@ jobs:
              | .[0] // empty | {number, pull_request: .}' \
             "${RUNNER_TEMP}/pulls.json" > "${EVENT}"
           if [ ! -s "${EVENT}" ]; then
-            echo "::notice::no open pull request into ${DEFAULT_BRANCH} stands at ${HEAD_SHA}, so there is nothing to publish"
+            echo "::notice::no open pull request into ${DEFAULT_BRANCH} stands at ${HEAD_SHA}, so nothing is measured"
             exit 0
           fi
           jq -r '"number=\(.number)", "base-sha=\(.pull_request.base.sha)"' "${EVENT}" >> "${GITHUB_OUTPUT}"
@@ -146,8 +150,14 @@ jobs:
           status-out: ${{ runner.temp }}/lydite-status.json
           upload-reports: "false"
 
+      # Runs with no pull request to measure too: a head open only into another
+      # branch may carry a pass from an earlier run, which this replaces.
+      #
+      # The listing is made just before posting, because the author can open,
+      # close, retarget or push while the job runs. It is matched by commit alone,
+      # because the status is: the same commit can be open from another branch
+      # name or another fork.
       - id: status
-        if: steps.pr.outputs.number != ''
         shell: bash
         env:
           REPO: ${{ github.repository }}
@@ -158,19 +168,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/${REPO}/pulls/${NUMBER}" > "${RUNNER_TEMP}/pull.json"
-          now=$(jq -r '"\(.state) \(.head.sha) \(.base.ref)"' "${RUNNER_TEMP}/pull.json")
-          if [ "${now}" != "open ${HEAD_SHA} ${DEFAULT_BRANCH}" ]; then
-            echo "::notice::#${NUMBER} was closed, pushed to or retargeted while this ran, so nothing is published for ${HEAD_SHA}"
+          # One JSON array per page, which `jq -s` gathers.
+          gh api --paginate "repos/${REPO}/pulls?state=open&per_page=100" > "${RUNNER_TEMP}/open.json"
+          found=$(jq -rs \
+            --arg sha "${HEAD_SHA}" --arg number "${NUMBER}" --arg default "${DEFAULT_BRANCH}" \
+            'add | map(select(.head.sha == $sha))
+             | "\(any(.[]; (.number | tostring) == $number and .base.ref == $default)) \(any(.[]; .base.ref != $default))"' \
+            "${RUNNER_TEMP}/open.json")
+          read -r measured elsewhere <<< "${found}"
+          held="also open into a branch lydite does not measure - comment /lydite clear"
+          if [ "${measured}" = true ]; then
+            state=$(jq -r '.state' "${STATUS_FILE}")
+            context=$(jq -r '.context' "${STATUS_FILE}")
+            description=$(jq -r '.description' "${STATUS_FILE}")
+            target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")
+            if [ "${elsewhere}" = true ] && [ "${state}" = success ]; then
+              state=pending description="${held}"
+            fi
+          elif [ "${elsewhere}" = true ]; then
+            state=pending context=lydite/referral description="${held}" target_url=""
+          else
+            echo "::notice::the pull request this run is for does not stand open at ${HEAD_SHA}, so nothing is published"
             exit 0
           fi
           gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-            -f "state=$(jq -r '.state' "${STATUS_FILE}")" \
-            -f "context=$(jq -r '.context' "${STATUS_FILE}")" \
-            -f "description=$(jq -r '.description' "${STATUS_FILE}")" \
-            -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
+            -f "state=${state}" \
+            -f "context=${context}" \
+            -f "description=${description}" \
+            -f "target_url=${target_url}" \
             --silent
-          echo "posted=true" >> "${GITHUB_OUTPUT}"
+          if [ "${measured}" = true ]; then
+            echo "posted=true" >> "${GITHUB_OUTPUT}"
+          fi
 
       # One directory per section `lydite.yml` renders, whatever else the fork
       # uploaded. One whose report never arrived stays empty, which the comment

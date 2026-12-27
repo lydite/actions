@@ -236,29 +236,75 @@ class ForkPublish(Case):
                 self.assertEqual(self.resolve(pulls).returncode, 0)
                 self.assertNotIn("number", self.outputs())
 
-    def post(self, pull):
-        self.answer(pull)
+    RELEASE = {"sha": "d" * 40, "ref": "release"}
+
+    def post(self, *pulls, state="pending", number="7"):
+        """Runs the status step over a listing that gh prints as one JSON array per page."""
+        self.calls.write_text("")
+        self.output.write_text("")
+        listing = self.tmp / "listing.json"
+        listing.write_text("".join(json.dumps([pull]) for pull in pulls) or "[]")
+        self.stub("gh", f'case "$*" in *"-X POST"*) ;; *) cat "{listing}" ;; esac')
         status = self.temp / "status.json"
-        status.write_text(json.dumps({"sha": HEAD, "state": "pending", "context": "lydite/referral",
-                                      "description": "needs a person"}))
-        return self.run_step(by_id(self.steps, "status"), REPO="acme/app", NUMBER="7", HEAD_SHA=HEAD,
+        status.unlink(missing_ok=True)
+        if number:
+            status.write_text(json.dumps({"sha": HEAD, "state": state, "context": "lydite/referral",
+                                          "description": "the verdict"}))
+        done = self.run_step(by_id(self.steps, "status"), REPO="acme/app", NUMBER=number, HEAD_SHA=HEAD,
                              DEFAULT_BRANCH="main", STATUS_FILE=str(status))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
+
+    def assert_posted(self, posts, state, description):
+        self.assertEqual(len(posts), 1, posts)
+        self.assertIn(f"-X POST repos/acme/app/statuses/{HEAD} -f state={state} "
+                      f"-f context=lydite/referral -f description={description}", posts[0])
 
     def test_the_verdict_is_posted_to_the_head(self):
-        self.assertEqual(self.post(self.pull()).returncode, 0)
-        self.assertIn(f"-X POST repos/acme/app/statuses/{HEAD} -f state=pending", self.calls.read_text())
-        self.assertEqual(self.outputs()["posted"], "true")
+        for state in ("success", "pending", "failure"):
+            with self.subTest(state=state):
+                self.assert_posted(self.post(self.pull(), state=state), state, "the verdict")
+                self.assertEqual(self.outputs()["posted"], "true")
+
+    def test_a_head_also_open_into_another_branch_is_never_given_a_pass(self):
+        # Another branch name, or another fork, can carry the same commit.
+        elsewhere = {"sha": HEAD, "repo": {"full_name": "another/app"}}
+        for other in (self.pull(number=8, base=self.RELEASE),
+                      self.pull(number=8, base=self.RELEASE, head=elsewhere)):
+            for state, posted, description in (
+                ("success", "pending", "also open into"),
+                ("pending", "pending", "the verdict"),
+                ("failure", "failure", "the verdict"),
+            ):
+                with self.subTest(other=other, state=state):
+                    self.assert_posted(self.post(self.pull(), other, state=state), posted, description)
+                    self.assertEqual(self.outputs()["posted"], "true")
+
+    def test_another_commits_pull_request_does_not_hold_a_pass(self):
+        other = self.pull(number=8, base=self.RELEASE,
+                          head={"sha": "c" * 40, "repo": {"full_name": "someone/app"}})
+        self.assert_posted(self.post(self.pull(), other, state="success"), "success", "the verdict")
+
+    def test_a_head_open_only_into_another_branch_waits_and_nothing_else_is_published(self):
+        # With no number, the run found no pull request to measure. With one, it was retargeted since.
+        for number in ("", "7"):
+            with self.subTest(number=number):
+                posts = self.post(self.pull(base=self.RELEASE), state="success", number=number)
+                self.assert_posted(posts, "pending", "also open into")
+                self.assertNotIn("posted", self.outputs())
+        for step in self.steps:
+            if step.get("id") not in ("pr", "status"):
+                self.assertIn(step["if"], ("steps.pr.outputs.number != ''",
+                                           "steps.status.outputs.posted == 'true'"))
 
     def test_no_verdict_is_posted_once_the_pull_request_has_moved(self):
-        for change in (
-            {"head": {"sha": "c" * 40, "repo": {"full_name": "someone/app"}}},
-            {"state": "closed"},
-            {"base": {"sha": "b" * 40, "ref": "release"}},
-        ):
-            with self.subTest(change=change):
-                self.assertEqual(self.post(self.pull(**change)).returncode, 0)
-                self.assertNotIn("-X POST", self.calls.read_text())
+        moved = self.pull(head={"sha": "c" * 40, "repo": {"full_name": "someone/app"}})
+        for pulls in ([], [moved], [self.pull(number=8)]):
+            with self.subTest(pulls=pulls):
+                self.assertEqual(self.post(*pulls), [])
                 self.assertNotIn("posted", self.outputs())
+        self.post(self.pull())
+        self.assertIn("state=open", self.calls.read_text())
 
     def gather(self, artifacts):
         source = self.tmp / "artifacts"
