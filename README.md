@@ -121,6 +121,11 @@ requests, which publish for themselves.
   run that never completes, and a pull request into another branch, which nothing measures. The comment
   needs the workflow that calls `lydite-clearance.yml`. A pull request that is open when you add this
   workflow has to be reopened or pushed to.
+- **Name the commit you read**, as `/lydite clear <sha>`. A plain `/lydite clear` acts on the newest commit,
+  which the fork can push while you read.
+- **A status that still says "not measured yet" has not been through the isolation gate.** The fork's own
+  workflow decides whether its lydite run completes, so look at `.lydite/exemptions.yml` yourself before
+  you clear one.
 - **A change that fails the isolation gate cannot be cleared.** One that edits `.lydite/exemptions.yml`
   together with other files, measured against the default branch, has to be split and pushed as a new
   commit.

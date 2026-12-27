@@ -316,31 +316,48 @@ class ForkHold(Case):
         self.assertNotIn("concurrency", load(FORK_WORKFLOW))
         self.assertNotIn("concurrency", self.job)
 
-    def hold(self, *statuses, fails=False):
-        """Runs the step with the commit's combined status and returns what it posted."""
+    def hold(self, *statuses, raced=(), fails=False):
+        """Runs the step with the commit's statuses, newest first, and returns what it posted.
+
+        `raced` are the ones that another job posts between this one's read and its post.
+        """
         self.calls.write_text("")
-        combined = self.tmp / "combined.json"
-        combined.write_text(json.dumps({"statuses": [{"context": c, "state": s} for c, s in statuses]}))
-        self.stub("gh", 'case "$*" in *"-X POST"*) exit 0 ;; esac; while [ "$1" != --jq ]; do shift; done; '
-                        f'jq -r "$2" "{combined}"; exit {int(fails)}')
+        before, after = self.tmp / "before.json", self.tmp / "after.json"
+        before.write_text(json.dumps(statuses))
+        after.write_text(json.dumps([self.status("pending"), *raced, *statuses]))
+        self.stub("gh", f'case "$*" in *"-X POST"*) exit 0 ;; esac; '
+                        f'if grep -q -- "-X POST" "{self.calls}"; then cat "{after}"; else cat "{before}"; fi; '
+                        f'exit {int(fails)}')
         done = self.run_step(self.job["steps"][0], REPO="acme/app", HEAD_SHA=HEAD)
         self.assertEqual(done.returncode == 0, not fails, done.stderr)
         return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
 
+    @staticmethod
+    def status(state, context="lydite/referral"):
+        return {"context": context, "state": state, "description": "the verdict", "target_url": "https://example.com/1"}
+
     def test_a_commit_with_no_referral_is_made_pending(self):
-        for statuses in ([], [("ci", "success"), ("lydite/clearance", "success")]):
+        for statuses in ([], [self.status("success", "ci"), self.status("success", "lydite/clearance")]):
             with self.subTest(statuses=statuses):
                 posts = self.hold(*statuses)
                 self.assertEqual(len(posts), 1)
                 self.assertIn(f"repos/acme/app/statuses/{HEAD} -f state=pending -f context=lydite/referral ", posts[0])
-                description = re.search(r"-f description=(.*) --silent", posts[0])[1]
+                description = re.search(r"-f description=(.*) -f target_url= --silent", posts[0])[1]
                 self.assertIn("/lydite clear", description)
                 self.assertLessEqual(len(description), 140)
 
     def test_a_status_that_exists_is_never_changed(self):
         for state in ("success", "pending", "failure", "error"):
             with self.subTest(state=state):
-                self.assertEqual(self.hold(("ci", "failure"), ("lydite/referral", state)), [])
+                self.assertEqual(self.hold(self.status("failure", "ci"), self.status(state)), [])
+
+    def test_a_verdict_posted_while_it_ran_is_put_back(self):
+        for state in ("success", "failure"):
+            with self.subTest(state=state):
+                posts = self.hold(raced=[self.status(state)])
+                self.assertEqual(len(posts), 2)
+                self.assertIn(f"-f state={state} -f context=lydite/referral -f description=the verdict "
+                              "-f target_url=https://example.com/1 ", posts[1])
 
     def test_nothing_is_posted_when_the_statuses_cannot_be_read(self):
         self.assertEqual(self.hold(fails=True), [])

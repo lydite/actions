@@ -42,11 +42,17 @@
 #
 #   - `hold` makes a commit with no `lydite/referral` pending, so a run that never
 #     completes and a base nothing is measured against can both be cleared. It
-#     changes no status that exists.
+#     changes no status that exists. A commit that still says it is not measured
+#     has not been through the isolation gate: the fork's own workflow decides
+#     whether its lydite run completes.
 #   - `fork-publish` measures the commit against the default branch and posts
 #     pending, or a failure when the isolation gate fails. That failure cannot be
 #     cleared, so the change is split and pushed as a new commit.
 #   - A commit that is also open from this repository is left to its own run.
+#
+# `lydite` refuses a clearance written before the status it would clear. A push
+# that lands while a maintainer reads is ruled out by naming the commit, as
+# `/lydite clear <sha>`.
 #
 # A clearance counts for the commit in every pull request it is open in, and so
 # does the verdict of this repository's own run.
@@ -100,17 +106,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          standing=$(gh api "repos/${REPO}/commits/${HEAD_SHA}/status?per_page=100" --paginate \
-            --jq '.statuses[] | select(.context == "lydite/referral") | .state')
-          if [ -n "${standing}" ]; then
-            echo "::notice::lydite/referral is already ${standing} on ${HEAD_SHA}"
+          referrals() {
+            gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/statuses?per_page=100" |
+              jq -s 'add | map(select(.context == "lydite/referral"))' > "${RUNNER_TEMP}/statuses.json"
+          }
+          post() {
+            gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
+              -f "state=$1" \
+              -f context=lydite/referral \
+              -f "description=$2" \
+              -f "target_url=$3" \
+              --silent
+          }
+          referrals
+          if [ "$(jq length "${RUNNER_TEMP}/statuses.json")" -gt 0 ]; then
+            echo "::notice::${HEAD_SHA} already has a lydite/referral, which this job leaves alone"
             exit 0
           fi
-          gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-            -f state=pending \
-            -f context=lydite/referral \
-            -f "description=a change from a fork needs a maintainer - comment /lydite clear once its lydite run has completed" \
-            --silent
+          post pending "not measured yet, and a fork's change needs a maintainer - comment /lydite clear once its lydite run has completed" ""
+          # Anything under that pending is a verdict posted since the first read, and
+          # a failure must not become one that can be cleared.
+          referrals
+          if [ "$(jq length "${RUNNER_TEMP}/statuses.json")" -gt 1 ]; then
+            post "$(jq -r '.[1].state' "${RUNNER_TEMP}/statuses.json")" \
+              "$(jq -r '.[1].description // ""' "${RUNNER_TEMP}/statuses.json")" \
+              "$(jq -r '.[1].target_url // ""' "${RUNNER_TEMP}/statuses.json")"
+          fi
 
   fork-publish:
     name: fork publish
