@@ -258,6 +258,8 @@ FORK_SOURCE = {"status": "context", "label": "source", "value": "reported by the
 
 
 class ForkPublish(Case):
+    RELEASE = {"sha": "d" * 40, "ref": "release"}
+
     def setUp(self):
         super().setUp()
         self.steps = job(FORK_WORKFLOW, "fork-publish")["steps"]
@@ -296,13 +298,26 @@ class ForkPublish(Case):
         event = json.loads((self.temp / "event.json").read_text())
         self.assertEqual(event["number"], 7)
         self.assertEqual(event["pull_request"]["head"]["sha"], HEAD)
-        self.assertIn("base=main", self.calls.read_text())
+        self.assertEqual(self.outputs()["elsewhere"], "false")
+        self.assertIn("state=open", self.calls.read_text())
+
+    def test_a_commit_also_open_into_another_base_is_reported(self):
+        moved = self.pull(number=8, base=self.RELEASE,
+                          head={"sha": "c" * 40, "repo": {"full_name": "someone/app"}})
+        other = self.pull(number=8, base=self.RELEASE,
+                          head={"sha": HEAD, "repo": {"full_name": "someone/other"}})
+        for pull, elsewhere in ((self.pull(number=8, base=self.RELEASE), "true"),
+                                (moved, "false"), (other, "false")):
+            with self.subTest(pull=pull):
+                self.assertEqual(self.resolve([pull, self.pull()]).returncode, 0)
+                self.assertEqual(self.outputs()["number"], "7")
+                self.assertEqual(self.outputs()["elsewhere"], elsewhere)
 
     def test_no_pull_request_is_guessed(self):
         moved = self.pull(head={"sha": "c" * 40, "repo": {"full_name": "someone/app"}})
         other = self.pull(head={"sha": HEAD, "repo": {"full_name": "someone/other"}})
         gone = self.pull(head={"sha": HEAD, "repo": None})
-        for pulls in ([], [moved], [other], [gone]):
+        for pulls in ([], [moved], [other], [gone], [self.pull(base=self.RELEASE)]):
             with self.subTest(pulls=pulls):
                 self.assertEqual(self.resolve(pulls).returncode, 0)
                 self.assertNotIn("number", self.outputs())
@@ -366,35 +381,18 @@ class ForkPublish(Case):
                 self.assertNotEqual(self.base({"a.txt": "a"}, {"a.txt": "b"}, **options).returncode, 0)
                 self.assertEqual(self.outputs(), {})
 
-    RELEASE = {"sha": "d" * 40, "ref": "release"}
-
-    def post(self, *pulls, state="pending", number="7", changed="false", standing=(), unreadable=False):
-        """Runs the status step over a listing that gh prints as one JSON array per page.
-
-        `standing` is the contexts at success on the head. `unreadable` makes reading them fail, and
-        the step with it.
-        """
+    def post(self, pull, state="pending", changed="false"):
+        """Runs the status step with the pull request as GitHub has it just before posting."""
         self.calls.write_text("")
         self.output.write_text("")
-        listing = self.tmp / "listing.json"
-        listing.write_text("".join(json.dumps([pull]) for pull in pulls) or "[]")
-        statuses = self.tmp / "statuses.json"
-        statuses.write_text(json.dumps({"statuses": [{"context": context, "state": "success"}
-                                                     for context in standing]}))
-        self.stub("gh", f"""case "$*" in
-          *"-X POST"*) ;;
-          *"repos/acme/app/pulls?"*) cat "{listing}" ;;
-          *"repos/acme/app/commits/{HEAD}/status?"*) cat "{statuses}"; exit {int(unreadable)} ;;
-          *) exit 64 ;;
-        esac""")
+        self.answer(pull)
         status = self.temp / "status.json"
-        status.unlink(missing_ok=True)
-        if number:
-            status.write_text(json.dumps({"sha": HEAD, "state": state, "context": "lydite/referral",
-                                          "description": "the verdict"}))
-        done = self.run_step(by_id(self.steps, "status"), REPO="acme/app", NUMBER=number, HEAD_SHA=HEAD,
+        status.write_text(json.dumps({"sha": HEAD, "state": state, "context": "lydite/referral",
+                                      "description": "the verdict"}))
+        done = self.run_step(by_id(self.steps, "status"), REPO="acme/app", NUMBER="7", HEAD_SHA=HEAD,
                              DEFAULT_BRANCH="main", STATUS_FILE=str(status), EXEMPTIONS_CHANGED=changed)
-        self.assertEqual(done.returncode != 0, unreadable, done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("gh api repos/acme/app/pulls/7\n", self.calls.read_text())
         return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
 
     def assert_posted(self, posts, state, description):
@@ -406,22 +404,7 @@ class ForkPublish(Case):
         for state in ("success", "pending", "failure"):
             with self.subTest(state=state):
                 self.assert_posted(self.post(self.pull(), state=state), state, "the verdict")
-                self.assertEqual(self.outputs()["posted"], "true")
-
-    def test_a_head_also_open_into_another_branch_is_never_given_a_pass(self):
-        # Another branch name, or another fork, can carry the same commit.
-        elsewhere = {"sha": HEAD, "repo": {"full_name": "another/app"}}
-        for other in (self.pull(number=8, base=self.RELEASE),
-                      self.pull(number=8, base=self.RELEASE, head=elsewhere)):
-            for state, posted, description in (
-                ("success", "pending", "also open into"),
-                ("pending", "pending", "the verdict"),
-                ("failure", "failure", "the verdict"),
-            ):
-                with self.subTest(other=other, state=state):
-                    self.assert_posted(self.post(self.pull(), other, state=state), posted, description)
-                    self.assertEqual(self.outputs()["posted"], "true")
-                    self.assertEqual(self.outputs()["elsewhere"], "true")
+                self.assertEqual(self.outputs(), {"posted": "true", "held": ""})
 
     def test_a_pass_from_exemptions_that_changed_since_is_held(self):
         for state, posted, description in (
@@ -432,68 +415,24 @@ class ForkPublish(Case):
             with self.subTest(state=state):
                 self.assert_posted(self.post(self.pull(), state=state, changed="true"), posted, description)
                 self.assertEqual(self.outputs()["posted"], "true")
+                self.assertEqual(self.outputs()["held"].startswith(description), state == "success")
 
-    def test_updating_the_branch_is_not_suggested_when_it_would_not_release_the_pass(self):
-        other = self.pull(number=8, base=self.RELEASE)
-        self.assert_posted(self.post(self.pull(), other, state="success", changed="true"),
-                           "pending", "also open into")
+    def test_no_verdict_is_posted_once_the_pull_request_has_moved(self):
+        moved = {"sha": "c" * 40, "repo": {"full_name": "someone/app"}}
+        for change in ({"state": "closed"}, {"head": moved}, {"base": self.RELEASE}):
+            with self.subTest(change=change):
+                self.assertEqual(self.post(self.pull(**change), state="success"), [])
+                self.assertEqual(self.outputs(), {})
 
-    def test_another_commits_pull_request_does_not_hold_a_pass(self):
-        other = self.pull(number=8, base=self.RELEASE,
-                          head={"sha": "c" * 40, "repo": {"full_name": "someone/app"}})
-        self.assert_posted(self.post(self.pull(), other, state="success"), "success", "the verdict")
-
-    def test_a_head_open_only_into_another_branch_waits_and_nothing_else_is_published(self):
-        # With no number, the run found no pull request to measure. With one, it was retargeted since.
-        for number in ("", "7"):
-            with self.subTest(number=number):
-                posts = self.post(self.pull(base=self.RELEASE), state="success", number=number)
-                self.assert_posted(posts, "pending", "also open into")
-                self.assertNotIn("posted", self.outputs())
+    def test_nothing_runs_without_a_pull_request_into_the_default_branch(self):
         for step in self.steps:
-            if step.get("id") not in ("pr", "status"):
+            if step.get("id") != "pr":
                 self.assertIn(step["if"], ("steps.pr.outputs.number != ''",
                                            "steps.status.outputs.posted == 'true'"))
 
-    def test_no_verdict_is_posted_once_the_pull_request_has_moved(self):
-        moved = self.pull(head={"sha": "c" * 40, "repo": {"full_name": "someone/app"}})
-        for pulls in ([], [moved], [self.pull(number=8)]):
-            with self.subTest(pulls=pulls):
-                self.assertEqual(self.post(*pulls), [])
-                self.assertNotIn("posted", self.outputs())
-        self.post(self.pull())
-        self.assertIn("state=open", self.calls.read_text())
+    REVIEW = {"command": "review", "verdict": "refer"}
 
-    CLEARED = ("lydite/clearance", "lydite/referral")
-
-    def test_a_cleared_commit_is_not_made_pending_again(self):
-        other = self.pull(number=8, base=self.RELEASE)
-        for name, pulls, options in (
-            ("referred", [self.pull()], {"state": "pending"}),
-            ("open elsewhere", [self.pull(), other], {"state": "success"}),
-            ("exemptions changed", [self.pull()], {"state": "success", "changed": "true"}),
-        ):
-            with self.subTest(name):
-                self.assertEqual(self.post(*pulls, standing=self.CLEARED, **options), [])
-                self.assertEqual(self.outputs(), {"posted": "true", "elsewhere": str(len(pulls) > 1).lower()})
-        with self.subTest("open only elsewhere"):
-            self.assertEqual(self.post(other, number="", standing=self.CLEARED), [])
-            self.assertEqual(self.outputs(), {})
-
-    def test_an_earlier_pass_is_not_a_clearance(self):
-        self.assert_posted(self.post(self.pull(), standing=["lydite/referral"]), "pending", "the verdict")
-
-    def test_a_failure_is_posted_over_a_clearance(self):
-        self.assert_posted(self.post(self.pull(), state="failure", standing=self.CLEARED),
-                           "failure", "the verdict")
-
-    def test_a_clearance_that_cannot_be_read_fails_the_step(self):
-        for standing in ((), self.CLEARED):
-            with self.subTest(standing=standing):
-                self.assertEqual(self.post(self.pull(), standing=standing, unreadable=True), [])
-                self.assertEqual(self.outputs(), {})
-
-    def gather(self, artifacts, elsewhere="false"):
+    def gather(self, artifacts, elsewhere="false", held="", review=REVIEW):
         source = self.tmp / "artifacts"
         for name, files in artifacts.items():
             for file, content in files.items():
@@ -504,11 +443,11 @@ class ForkPublish(Case):
         self.stub("gh", f'[ -d "{source}/$7" ] || exit 1; cp -R "{source}/$7/." "$9"')
         reports = self.work / ".lydite-reports"
         reports.mkdir()
-        (reports / "review.json").write_text('{"command": "review", "verdict": "refer"}')
+        (reports / "review.json").write_text(json.dumps(review))
         (reports / "committed.json").write_text('{"command": "review", "verdict": "pass"}')
         out = self.temp / "reports"
         done = self.run_step(by_id(self.steps, "gather"), REPO="acme/app", RUN_ID="1", DIR=".",
-                             REPORTS=str(out), ELSEWHERE=elsewhere)
+                             REPORTS=str(out), ELSEWHERE=elsewhere, HELD=held)
         self.assertEqual(done.returncode, 0, done.stderr)
         return out
 
@@ -523,10 +462,22 @@ class ForkPublish(Case):
             str(path.relative_to(out)): json.loads(path.read_text()) for path in out.glob("*/*.json")
         }
         self.assertEqual(read, {
-            "lydite-reports-referral/review.json": {"command": "review", "verdict": "refer"},
+            "lydite-reports-referral/review.json": self.REVIEW,
             "lydite-reports-scan/scan.json": {"command": "scan", "verdict": "pass", "rows": [FORK_SOURCE]},
         })
         self.assertTrue((out / "lydite-reports-scan/scan/gosec.log").is_file())
+
+    def test_the_comment_shows_a_held_pass_as_referred(self):
+        other = {"status": "context", "label": "dependencies", "value": "none"}
+        passed = {"command": "review", "verdict": "pass",
+                  "rows": [other, {"status": "pass", "label": "referral", "value": "exempt: docs"}]}
+        referred = {"command": "review", "verdict": "refer",
+                    "rows": [other, {"status": "refer", "label": "referral", "value": "the reason"}]}
+        for held, shown in (("", passed), ("the reason", referred)):
+            with self.subTest(held=held):
+                self.setUp()
+                out = self.gather({}, held=held, review=passed)
+                self.assertEqual(json.loads((out / "lydite-reports-referral/review.json").read_text()), shown)
 
     def scan_document(self, document):
         out = self.gather({"lydite-reports-scan": {"scan.json": json.dumps(document)}})

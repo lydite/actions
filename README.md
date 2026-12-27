@@ -123,15 +123,13 @@ requests, which publish for themselves.
   edit is referred on that ground. Each of those sections opens with a row saying so; the review
   threads carry no such label. This is accepted because none of the three reaches the status or the
   referral section.
-- **Only pull requests into the default branch are measured.** A status belongs to a commit, so a pass
-  for one branch would count on every other. A head also open into another branch is never given a
-  pass: it stays pending until someone comments `/lydite clear`.
+- **Only pull requests into the default branch are measured.** The status stays on the commit, so a pass
+  or a clearance still shows if the pull request is retargeted or the commit is opened into another
+  branch. Do not rely on a fork's `lydite/referral` on any other branch: require a review there.
+- **Re-running a fork's checks on a cleared commit asks for `/lydite clear` again.**
 - **A pass needs the default branch's current exemptions.** The referral reads `.lydite/exemptions.yml`
   from the commit the fork branched at. When the default branch's copy differs, a pass stays pending
   until the branch is updated or someone comments `/lydite clear`.
-- **An earlier pass still shows** between opening that second pull request and this workflow running for
-  it. The workflow that calls `lydite.yml` must not filter `pull_request` by branch, or this one never
-  runs for it.
 - **Everything is posted as `github-actions[bot]`**: the relay admits only runs on a pull request's ref.
 
 ## Recording the baseline, after the merge
