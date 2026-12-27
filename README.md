@@ -120,13 +120,15 @@ requests, which publish for themselves.
   referred.
 - **The scan, test and mutation sections are the fork's own claims.** A fork controls both the workflow
   that writes those reports and the code its suites run, and either can forge them. Only a workflow
-  edit is referred on that ground. Each of those sections opens with a row saying so; the review
-  threads carry no such label. This is accepted because none of the three reaches the status or the
-  referral section.
+  edit is referred on that ground. Each of those sections opens with a row saying so, and the
+  message in each review thread opens with the same words. This is accepted because none of the three
+  reaches the status or the referral section.
 - **Only pull requests into the default branch are measured.** The status stays on the commit, so a pass
   or a clearance still shows if the pull request is retargeted or the commit is opened into another
   branch. Do not rely on a fork's `lydite/referral` on any other branch: require a review there.
-- **Re-running a fork's checks on a cleared commit asks for `/lydite clear` again.**
+- **Any lydite run of a fork that completes after `/lydite clear` asks for it again on that commit**:
+  the first run, a re-run, or one started by reopening the pull request. Clear once the run has
+  completed and its status is posted.
 - **A pass needs the default branch's current exemptions.** The referral reads `.lydite/exemptions.yml`
   from the commit the fork branched at. When the default branch's copy differs, a pass stays pending
   until the branch is updated or someone comments `/lydite clear`.

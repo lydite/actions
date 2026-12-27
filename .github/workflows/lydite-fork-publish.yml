@@ -31,14 +31,19 @@
 #     forge its scan, test and mutation sections, because it controls both the
 #     workflow that writes those reports and the code its suites run. Either can
 #     forge them, and only a workflow edit is referred on that ground. It cannot
-#     forge the referral section. The risk is accepted because none of the three
-#     reaches the status or the referral section.
+#     forge the referral section. Each of those sections, and the message of each
+#     review thread, opens by saying it is the fork's own claim. The risk is
+#     accepted because none of the three reaches the status or the referral
+#     section.
 #
 # Only a pull request into the default branch is measured. The status stays on
 # the commit, so a pass or a clearance still shows when the pull request is
 # retargeted or the commit is opened into another branch. Do not rely on a
 # fork's `lydite/referral` on any other branch: require a review there.
-# Re-running a fork's checks on a cleared commit asks for `/lydite clear` again.
+#
+# Any lydite run of a fork that completes after `/lydite clear` asks for it again
+# on that commit: the first run, a re-run, or one started by reopening the pull
+# request. Clear once the run has completed and its status is posted.
 #
 # The fork picks the base commit by picking where it branches, so that commit's
 # exemptions can be ones the default branch has since narrowed. A pass is posted
@@ -217,7 +222,9 @@ jobs:
       # `Command` key would otherwise replace what is set here. The command is
       # the section the document was uploaded for, because it picks the section
       # the document renders as. The first row says the section is the fork's
-      # own claim; as `context` it never votes.
+      # own claim; as `context` it never votes. Each finding is rebuilt the same
+      # way and its message opens with the same words, because a review thread
+      # shows the message apart from that row and ahead of the finding's detail.
       #
       # A pass that was posted as pending is written as a referral, so the comment
       # and the status agree.
@@ -253,7 +260,13 @@ jobs:
             jq --arg name "${name}" --arg source "reported by the fork's own run, not verified" \
               'with_entries(select(.key | IN("verdict", "exit", "duration_ms", "rows", "findings", "crashed", "ruleset")))
                | .command = $name
-               | .rows = [{status: "context", label: "source", value: $source}] + (.rows | arrays // [])' \
+               | .rows = [{status: "context", label: "source", value: $source}] + (.rows | arrays // [])
+               | if has("findings") then
+                   .findings |= [.[]
+                     | with_entries(select(.key | IN("gate", "component", "path", "line", "end_line", "rule",
+                         "severity", "message", "fix", "detail", "site", "ordinal", "row", "anchor")))
+                     | .message = $source + ": " + (.message | tostring)]
+                 else . end' \
               "${dir}/${name}.json" > "${document}" || rm -f "${document}"
             find "${dir}" -mindepth 1 -maxdepth 1 -name '*.json' -exec rm -rf {} +
             if [ -f "${document}" ]; then

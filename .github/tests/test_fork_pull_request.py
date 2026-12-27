@@ -514,6 +514,28 @@ class ForkPublish(Case):
                 self.setUp()
                 self.assertEqual(self.scan_document({"rows": rows})["rows"], [FORK_SOURCE])
 
+    def test_a_findings_message_opens_by_saying_it_is_unverified(self):
+        kept = {"gate": "gosec", "component": "cli", "path": "a.go", "line": 1, "end_line": 2, "rule": "G404",
+                "severity": "HIGH", "fix": "f", "detail": ["d"], "site": "s", "ordinal": 0, "row": "gosec(cli)",
+                "anchor": "line"}
+        for message, shown in (("weak random", "weak random"), (1, "1")):
+            with self.subTest(message=message):
+                self.setUp()
+                document = self.scan_document({"findings": [
+                    {**kept, "message": message, "Message": "forged", "MESSAGE": "forged", "other": 1}]})
+                self.assertEqual(document["findings"],
+                                 [{**kept, "message": f"{FORK_SOURCE['value']}: {shown}"}])
+
+    def test_a_document_without_findings_gains_none(self):
+        self.assertNotIn("findings", self.scan_document({"verdict": "pass"}))
+
+    def test_a_document_whose_findings_are_malformed_leaves_an_empty_section(self):
+        for findings in ("x", ["x"], None):
+            with self.subTest(findings=findings):
+                self.setUp()
+                out = self.gather({"lydite-reports-scan": {"scan.json": json.dumps({"findings": findings})}})
+                self.assertEqual(list((out / "lydite-reports-scan").iterdir()), [])
+
     def test_a_report_that_never_arrived_or_does_not_parse_leaves_an_empty_section(self):
         out = self.gather({"lydite-reports-test": {"test.json": "not json"}})
         for name in ("scan", "test", "mutation"):
