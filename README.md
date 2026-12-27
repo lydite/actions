@@ -118,8 +118,10 @@ requests, which publish for themselves.
 - **The referral is computed again, from the diff.** Nothing the fork uploaded reaches it, its scan
   included, so a `versions: patch-and-minor` exemption never holds and a dependency bump from a fork is
   referred.
-- **The scan, test and mutation sections are the fork's own claims.** A fork controls the workflow that
-  wrote them.
+- **The scan, test and mutation sections are the fork's own claims.** A fork controls both the workflow
+  that writes those reports and the code its suites run, and either can forge them. Only a workflow
+  edit is referred on that ground. This is accepted because none of the three reaches the status or
+  the referral section.
 - **Only pull requests into the default branch are measured.** A status belongs to a commit, so a pass
   for one branch would count on every other. A head also open into another branch is never given a
   pass: it stays pending until someone comments `/lydite clear`.

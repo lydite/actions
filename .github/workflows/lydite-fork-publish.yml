@@ -28,10 +28,11 @@
 #     scan is not passed as evidence, so a `versions: patch-and-minor` exemption
 #     never holds and a dependency bump from a fork is referred.
 #   - The comment is rendered here from the fork's report documents. A fork can
-#     forge its scan, test and mutation sections, because it controls the
-#     workflow that wrote them. It cannot forge the referral section, and none of
-#     the three reaches the verdict. A fork that edits its workflow to forge one
-#     has changed a workflow file, which the referral refers.
+#     forge its scan, test and mutation sections, because it controls both the
+#     workflow that writes those reports and the code its suites run. Either can
+#     forge them, and only a workflow edit is referred on that ground. It cannot
+#     forge the referral section. The risk is accepted because none of the three
+#     reaches the status or the referral section.
 #
 # Only a pull request into the default branch is measured. A commit status
 # belongs to a commit and not to a pull request, so a pass earned against one
