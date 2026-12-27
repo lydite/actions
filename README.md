@@ -120,8 +120,8 @@ requests, which publish for themselves.
   retargeting a fork's pull request makes `lydite/referral` pending. It passes when the commit is
   measured against the default branch and an exemption covers it, or by one `/lydite clear` from someone
   with write access. That also covers a run that never completes, and a pull request into another
-  branch, which nothing measures. The comment needs the workflow that calls `lydite-clearance.yml`. A failing
-  gate cannot be cleared, so it stays on a pull request into the default branch until the change is split.
+  branch, which nothing measures. The comment needs the workflow that calls `lydite-clearance.yml`. A
+  failing gate cannot be cleared: it stands on that commit, on every branch, until the change is split.
 - **The referral is computed again, from the diff.** Nothing the fork uploaded reaches it, its scan
   included, so a `versions: patch-and-minor` exemption never holds and a dependency bump from a fork is
   referred.
@@ -131,7 +131,7 @@ requests, which publish for themselves.
   threads either. Every check still runs on the fork's pull request.
 - **The status belongs to the commit, not to the pull request.** An earlier pass still shows for the
   seconds until the `hold` job runs, and a clearance given while the commit is open into two branches
-  counts for both.
+  counts for both. A commit that is also open from this repository keeps the status its own run posted.
 - **Any lydite run of a fork that completes after `/lydite clear` asks for it again on that commit**:
   the first run, a re-run, or one started by reopening the pull request. Clear once the run has
   completed and its status is posted.

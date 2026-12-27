@@ -68,7 +68,8 @@
 # A fork's pull request posts nothing from here, because GitHub gives its run a
 # read-only token and no OIDC token whatever `permissions:` ask for. Every check
 # still runs and still fails its own job; the verdict and the comment are only
-# rendered, and `lydite-fork-publish.yml` posts both once this run completes.
+# rendered, the comment to the job summary. Once this run completes,
+# `lydite-fork-publish.yml` computes the referral again and posts that alone.
 #
 # Nothing records a coverage baseline here, and that is the design rather than
 # an omission. Recording is a push to the `lydite` branch, and this workflow's

@@ -40,7 +40,8 @@
 # exemption can pass it, or a maintainer comments `/lydite clear`, which acts only
 # on a pending status. So a run that never completes, and a base nothing is
 # measured against, both leave a status that can be cleared. The exception is a
-# failing gate, which `hold` keeps on a pull request into the default branch.
+# failing gate, which stands on every branch until the change is split, as a new
+# commit.
 #
 # A status belongs to a commit, not to a pull request:
 #
@@ -48,11 +49,14 @@
 #   - `fork-publish` posts a pass as pending while the commit is open into another
 #     branch.
 #   - A clearance given while the commit is open into two branches counts for both.
+#   - A commit that is also open from this repository keeps the status its own run
+#     posted, because anyone can open that commit from a fork.
 #
 # `hold` needs `pull_request_target` because a `pull_request` run from a fork has
 # a read-only token and cannot post. That trigger is dangerous to a job that
 # checks out or runs the change with its write token. `hold` does neither: it
-# reads only the event and the commit's statuses, and can write only statuses.
+# reads only the event, the commit's status and the open pull requests, and can
+# write only statuses.
 #
 # Any lydite run of a fork that completes after `/lydite clear` asks for it again
 # on that commit: the first run, a re-run, or one started by reopening the pull
@@ -101,10 +105,12 @@ jobs:
     timeout-minutes: 5
     permissions:
       statuses: write
+      pull-requests: read
     steps:
-      # A failing gate cannot be cleared, and retargeting away and back must not
-      # turn it into a pending that can. So the last verdict that is not this
-      # step's own is posted again when it is a failure.
+      # Two statuses are left standing. A failing gate is cleared only by changing
+      # the commit. A commit that is also the head of a pull request from this
+      # repository has the status its own run posted, which anyone could otherwise
+      # reset by opening the same commit from a fork.
       - shell: bash
         env:
           REPO: ${{ github.repository }}
@@ -114,26 +120,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          waiting="waiting for lydite to measure this commit - if no run starts, comment /lydite clear"
-          unmeasured="not measured into this branch - comment /lydite clear"
-          state=pending description="${unmeasured}" target_url=""
+          standing=$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/status?per_page=100" |
+            jq -rs '[.[].statuses[] | select(.context == "lydite/referral")][0].state // ""')
+          ours=$(gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,isCrossRepository |
+            jq --arg sha "${HEAD_SHA}" 'any(.[]; .headRefOid == $sha and (.isCrossRepository | not))')
+          if [ "${standing}" = failure ] || { [ -n "${standing}" ] && [ "${ours}" = true ]; }; then
+            echo "::notice::lydite/referral stays ${standing} on ${HEAD_SHA}"
+            exit 0
+          fi
+          description="not measured into this branch - comment /lydite clear"
           if [ "${BASE_BRANCH}" = "${DEFAULT_BRANCH}" ]; then
-            description="${waiting}"
-            failure=$(gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/statuses?per_page=100" |
-              jq -s --arg waiting "${waiting}" --arg unmeasured "${unmeasured}" \
-                'add | map(select(.context == "lydite/referral" and
-                   (.description | IN($waiting, $unmeasured) | not)))[0] | select(.state == "failure")')
-            if [ -n "${failure}" ]; then
-              state=failure
-              description=$(jq -r '.description' <<< "${failure}")
-              target_url=$(jq -r '.target_url // ""' <<< "${failure}")
-            fi
+            description="waiting for lydite to measure this commit - if no run starts, comment /lydite clear"
           fi
           gh api -X POST "repos/${REPO}/statuses/${HEAD_SHA}" \
-            -f "state=${state}" \
+            -f state=pending \
             -f context=lydite/referral \
             -f "description=${description}" \
-            -f "target_url=${target_url}" \
             --silent
 
   fork-publish:
@@ -258,9 +260,13 @@ jobs:
           state=$(jq -r '.state' "${STATUS_FILE}")
           description=$(jq -r '.description' "${STATUS_FILE}")
           # A truncated list would read as "not open elsewhere".
-          elsewhere=$(gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,baseRefName |
-            jq --arg sha "${HEAD_SHA}" --arg default "${DEFAULT_BRANCH}" \
-              'any(.[]; .headRefOid == $sha and .baseRefName != $default)')
+          gh pr list --repo "${REPO}" --state open --limit 100000 --json headRefOid,baseRefName,isCrossRepository |
+            jq --arg sha "${HEAD_SHA}" 'map(select(.headRefOid == $sha))' > "${RUNNER_TEMP}/open.json"
+          if jq -e 'any(.[]; .isCrossRepository | not)' "${RUNNER_TEMP}/open.json" > /dev/null; then
+            echo "::notice::${HEAD_SHA} is also open from this repository, whose own run publishes for it"
+            exit 0
+          fi
+          elsewhere=$(jq --arg default "${DEFAULT_BRANCH}" 'any(.[]; .baseRefName != $default)' "${RUNNER_TEMP}/open.json")
           held=""
           if [ "${state}" = success ]; then
             # Updating the branch does not release a commit open elsewhere, so that
