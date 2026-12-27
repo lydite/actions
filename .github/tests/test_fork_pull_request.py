@@ -6,6 +6,7 @@ The scripts are read out of the YAML that ships, so what is tested is what a con
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -206,6 +207,28 @@ class ForkRun(Case):
         self.assertIn("head.repo.full_name == github.repository", publish["with"]["post"])
         split = job(".github/workflows/lydite-referral-publish.yml", "referral-publish")
         self.assertIn("head.repo.full_name == github.repository", split["if"])
+
+
+class PostedStatus(Case):
+    """The statuses the same-repository workflows post with their own token."""
+
+    def test_the_documents_target_url_is_posted(self):
+        url = "https://example.com/runs/1"
+        status = self.temp / "status.json"
+        status.write_text(json.dumps({"sha": HEAD, "state": "success", "context": "lydite/referral",
+                                      "description": "the verdict", "target_url": url}))
+        self.stub("gh", "")
+        for name, count in (("referral-publish", 1), ("clearance", 2)):
+            jobs = load(f".github/workflows/lydite-{name}.yml")["jobs"].values()
+            steps = [s for j in jobs for s in j["steps"]
+                     if re.search(r"gh api -X POST \S*/statuses/", s.get("run", ""))]
+            self.assertEqual(len(steps), count, name)
+            for number, step in enumerate(steps):
+                with self.subTest(workflow=name, step=number):
+                    self.calls.write_text("")
+                    done = self.run_step(step, STATUS_FILE=str(status), REPO="acme/app")
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertIn(f"-f target_url={url} ", self.calls.read_text())
 
 
 class ForkPublish(Case):

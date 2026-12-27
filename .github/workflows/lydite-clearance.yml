@@ -250,7 +250,7 @@ jobs:
             -f "state=$(jq -r '.state' "${STATUS_FILE}")" \
             -f "context=$(jq -r '.context' "${STATUS_FILE}")" \
             -f "description=$(jq -r '.description' "${STATUS_FILE}")" \
-            -f "target_url=$(jq -r '.target_url // \"\"' "${STATUS_FILE}")" \
+            -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
             --silent
           echo "posted the status to ${sha}"
 
@@ -282,6 +282,6 @@ jobs:
             -f "state=$(jq -r '.state' "${STATUS_FILE}")" \
             -f "context=$(jq -r '.context' "${STATUS_FILE}")" \
             -f "description=$(jq -r '.description' "${STATUS_FILE}")" \
-            -f "target_url=$(jq -r '.target_url // \"\"' "${STATUS_FILE}")" \
+            -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
             --silent
           echo "resolved the referral on ${sha}"
