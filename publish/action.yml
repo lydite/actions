@@ -61,6 +61,12 @@ inputs:
     description: the relay's origin; empty falls straight back to the workflow's token
     required: false
     default: ""
+  post:
+    description: >
+      post the comment and the review threads; `false` writes the comment to the
+      job summary instead, for a job whose token cannot write
+    required: false
+    default: "true"
   token:
     description: the token the fallback path posts with
     required: false
@@ -149,6 +155,13 @@ runs:
           echo "${delim}"
         } >> "${GITHUB_OUTPUT}"
 
+    - id: deferred
+      if: inputs.post != 'true'
+      shell: bash
+      env:
+        BODY_FILE: ${{ steps.render.outputs.body-file }}
+      run: cat "${BODY_FILE}" >> "${GITHUB_STEP_SUMMARY}"
+
     # The fallback is required rather than a stopgap, but it is not the answer
     # to every status. A consumer who has installed nothing still gets a
     # comment, from `github-actions[bot]`, and the only thing they lose is
@@ -177,11 +190,11 @@ runs:
     # on `/review`, so a 403 here can only be the ref or the number, and only
     # here can a 403 be failed on without failing a live race.
     #
-    # A fork's pull request is untouched by any of this. It cannot mint an OIDC
-    # token, so it fails at the mint below, under `set -e`, before a status
-    # exists to sort.
+    # A fork's pull request reaches none of this. Its run cannot mint an OIDC
+    # token and its own token is read-only, so it passes `post: false` and
+    # `lydite-fork-publish.yml` posts for it.
     - id: relay
-      if: inputs.relay != ''
+      if: inputs.post == 'true' && inputs.relay != ''
       shell: bash
       env:
         BODY_FILE: ${{ steps.render.outputs.body-file }}
@@ -238,7 +251,7 @@ runs:
         esac
         cat "${RUNNER_TEMP}/relay-out.json" >&2 || true
 
-    - if: steps.relay.outputs.posted != 'true'
+    - if: inputs.post == 'true' && steps.relay.outputs.posted != 'true'
       shell: bash
       env:
         BODY_FILE: ${{ steps.render.outputs.body-file }}
@@ -254,9 +267,13 @@ runs:
           *) echo "::error::the rendered comment does not begin with lydite's marker"; exit 1 ;;
         esac
 
-        # Found by the marker and not by author, which is what lets the relay
-        # later take over a comment this path posted rather than orphaning it
-        # and leaving two standing verdicts on the pull request.
+        # Found by the marker on a comment a bot wrote, whichever bot: the
+        # relay's App takes over a comment this path posted, and this path one
+        # the relay posted, rather than leaving two standing verdicts on the
+        # pull request. A personal token's comments are a user's, so its own
+        # user's count too. Nobody else's comment is ever the standing one,
+        # because its author can rewrite whatever is PATCHed into it — on a
+        # fork's pull request, the referral on their own change.
         #
         # The marker has to *open* the body, and `startswith` rather than
         # `contains` is the whole of what keeps this from writing over
@@ -267,9 +284,19 @@ runs:
         # `pull-requests: write` token above. `lydite publish` writes the
         # marker as the body's first line, which the case statement above has
         # already checked, so nothing lydite posts is lost by asking.
-        existing=$(gh api --paginate \
+        #
+        # A workflow or app token is an installation's, which has no user to
+        # look up; GitHub starts those with `ghs_`. For any other token a failed
+        # lookup fails the step, because going on without the login would miss
+        # the token's own comment and post a second verdict. `gh api` takes no
+        # --arg, so jq reads the login from the environment.
+        me=""
+        if [[ "${GH_TOKEN}" != ghs_* ]]; then
+          me=$(gh api user --jq .login)
+        fi
+        existing=$(ME="${me}" gh api --paginate \
           "repos/${REPO}/issues/${NUMBER}/comments" \
-          --jq "map(select((.body // \"\") | startswith(\"${marker}\"))) | .[0].id // empty")
+          --jq "map(select((.user.type == \"Bot\" or .user.login == env.ME) and ((.body // \"\") | startswith(\"${marker}\")))) | .[0].id // empty")
 
         if [ -n "${existing}" ]; then
           gh api -X PATCH "repos/${REPO}/issues/comments/${existing}" \
@@ -294,7 +321,7 @@ runs:
     # is why the relay never learns which fingerprint belongs to which thread.
     # Reading the prior state uses the workflow's own token on both paths.
     - id: threads
-      if: inputs.relay != ''
+      if: inputs.post == 'true' && inputs.relay != ''
       shell: bash
       env:
         REPORTS: ${{ steps.render.outputs.dirs }}
@@ -319,7 +346,7 @@ runs:
     # is resolved toward the fallback, which costs a misconfigured `/review`
     # its loud failure and keeps a race from failing a job.
     - id: threads-relay
-      if: inputs.relay != ''
+      if: inputs.post == 'true' && inputs.relay != ''
       shell: bash
       env:
         OPS: ${{ runner.temp }}/lydite-threads.json
@@ -374,7 +401,7 @@ runs:
     # non-zero exit when the platform refuses the review, which fails the job:
     # a run whose located findings reached no surface must never read as a
     # change with nothing wrong with it.
-    - if: steps.threads-relay.outputs.applied != 'true'
+    - if: inputs.post == 'true' && steps.threads-relay.outputs.applied != 'true'
       shell: bash
       env:
         REPORTS: ${{ steps.render.outputs.dirs }}

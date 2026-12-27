@@ -15,6 +15,11 @@
 # code, 3 (incomplete) included, is lydite failing to reach an answer at all,
 # which does fail the job.
 #
+# 1 is also what any error exits with, a status the platform refused among
+# them, and only a run that reached a verdict writes `review.json`. So a 1 with
+# no report fails the job: a required status that is missing under a green job
+# has nothing to explain it.
+#
 # It is captured with `|| verdict=$?` rather than read from `$?` on the next
 # line, because the runner invokes this with `bash -e`: a bare command exiting
 # non-zero ends the step before any following line runs, and `set +e` would
@@ -43,6 +48,12 @@ inputs:
       pull request; empty lets lydite discover the default branch.
     required: false
     default: ""
+  base:
+    description: >
+      the commit the change is measured against, for a checkout that holds no
+      credential; empty fetches `base-branch` and resolves the merge-base
+    required: false
+    default: ""
   reports:
     description: >
       a directory holding the licence and SCA evidence an exemption conditioned
@@ -53,6 +64,12 @@ inputs:
       name, both of which a job running the change's own code can forge. Empty,
       or a directory with no `scan.json`, is no evidence, and such a change is
       referred.
+    required: false
+    default: ""
+  status-out:
+    description: >
+      with `publish`, render the status as a JSON document at this path instead
+      of posting it, for a job whose token cannot write or a step that posts it
     required: false
     default: ""
   token:
@@ -76,7 +93,9 @@ runs:
         DIR: ${{ inputs.dir }}
         PUBLISH: ${{ inputs.publish }}
         BASE_BRANCH: ${{ inputs.base-branch }}
+        BASE: ${{ inputs.base }}
         REPORTS: ${{ inputs.reports }}
+        STATUS_OUT: ${{ inputs.status-out }}
         GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
@@ -84,8 +103,14 @@ runs:
         if [ "${PUBLISH}" = "true" ]; then
           args+=(--publish)
         fi
+        if [ -n "${STATUS_OUT}" ]; then
+          args+=(--status-out "${STATUS_OUT}")
+        fi
         if [ -n "${BASE_BRANCH}" ]; then
           args+=(--base-branch "${BASE_BRANCH}")
+        fi
+        if [ -n "${BASE}" ]; then
+          args+=(--base "${BASE}")
         fi
         if [ -n "${REPORTS}" ] && [ -f "${REPORTS}/scan.json" ]; then
           help="$(lydite review --help 2>&1 || true)"
@@ -95,10 +120,27 @@ runs:
             echo "::warning::the lydite on PATH has no review --reports; a version bump is referred for want of evidence" >&2
           fi
         fi
+        # A checkout can carry this path. As a file it would pass for a verdict,
+        # and as a symlink it would have lydite overwrite whatever it points at,
+        # the lydite binary included. The directory, or anything in it, as a
+        # symlink would have lydite write, and the upload read, wherever it
+        # points; only links are dropped, since earlier steps' reports are files.
+        reports="${DIR%/}/.lydite-reports"
+        if [ -e "${reports}" ] || [ -L "${reports}" ]; then
+          find "${reports}" -type l -delete
+        fi
+        report="${DIR%/}/.lydite-reports/review.json"
+        rm -f "${report}"
         verdict=0
         lydite "${args[@]}" || verdict=$?
         case "${verdict}" in
-          0|1|2|4) ;;
+          0|2|4) ;;
+          1)
+            if [ ! -f "${report}" ]; then
+              echo "::error::lydite review reached no verdict, or could not publish it; its own error is above" >&2
+              exit 1
+            fi
+            ;;
           *) exit "${verdict}" ;;
         esac
 

@@ -86,6 +86,55 @@ costs no mutants run and no coverage-of-mutants signal for that run. The comment
 mutation section — rendered as declined, not silently missing, since an absent section would
 read as a repository whose mutants all died — see lydite/lydite#171 for what that looks like.
 
+## Pull requests from forks
+
+GitHub gives a `pull_request` run from a fork a read-only token and no OIDC token, whatever
+`permissions:` ask for. So on a fork `lydite.yml` runs every check and posts nothing: the comment goes
+to the job summary. To publish the referral, add a second workflow on your default branch:
+
+```yaml
+name: lydite-fork-publish
+on:
+  pull_request_target:       # can write, and runs none of the fork's code
+    types: [opened, reopened, synchronize, edited]
+
+jobs:
+  publish:
+    uses: lydite/actions/.github/workflows/lydite-fork-publish.yml@v1
+    permissions:
+      contents: read
+      statuses: write        # the lydite/referral commit status
+      pull-requests: write   # the comment
+```
+
+Inputs: `dir`, `lydite-version`. Pass the same `dir` as to `lydite.yml`. It skips same-repository pull
+requests, which publish for themselves.
+
+- **Without it, a fork's pull request never gets `lydite/referral`**, so it cannot merge where that
+  status is required.
+- **A fork's pull request always needs one `/lydite clear`** from someone with write access, even when an
+  exemption covers it. The status is posted from the diff as soon as the pull request is opened, pushed
+  to or given another base, whether or not the fork's own checks run. If that job fails, run it again:
+  until it has posted, there is nothing to clear. The comment needs the workflow that calls
+  `lydite-clearance.yml`. A pull request that is open when you add this workflow has to be reopened or
+  pushed to.
+- **Name the commit you read**, as `/lydite clear <sha>`. A plain `/lydite clear` acts on the newest commit,
+  which the fork can push while you read.
+- **A change that fails the isolation gate cannot be cleared.** One that edits `.lydite/exemptions.yml`
+  together with other files has to be split and pushed as a new commit.
+- **The referral is computed from the diff alone.** Nothing the fork uploaded reaches it, its scan
+  included, so a `versions: patch-and-minor` exemption never holds and a dependency bump from a fork is
+  referred.
+- **The comment shows the referral alone**, with a link to the fork's own checks for its scan, test and
+  mutation results. A fork controls both the workflow that writes those reports and the code its suites
+  run, and either can forge them, so nothing repeats them under the bot's name. A fork gets no review
+  threads either. Every check still runs on the fork's pull request.
+- **The status belongs to the commit, not to the pull request.** A clearance counts in every pull request
+  the commit is open in, whatever its base, and an isolation gate that fails for one of them fails the
+  commit in all of them until a new commit. A commit also open from this repository is left to its own
+  run, whose verdict counts for the fork's pull request too.
+- **Everything is posted as `github-actions[bot]`**: the relay admits only runs on a pull request's ref.
+
 ## Recording the baseline, after the merge
 
 The pull-request workflow gates, and records nothing. To record, call the second workflow from
