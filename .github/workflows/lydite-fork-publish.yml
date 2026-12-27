@@ -203,7 +203,7 @@ jobs:
             jq --arg name "${name}" \
               'with_entries(select(.key | ascii_downcase != "command")) | .command = $name' \
               "${dir}/${name}.json" > "${document}" || rm -f "${document}"
-            find "${dir}" -maxdepth 1 -name '*.json' -delete
+            find "${dir}" -mindepth 1 -maxdepth 1 -name '*.json' -exec rm -rf {} +
             if [ -f "${document}" ]; then
               mv "${document}" "${dir}/${name}.json"
             fi

@@ -266,6 +266,11 @@ class ForkPublish(Case):
             self.assertTrue(directory.is_dir())
             self.assertEqual(list(directory.glob("*.json")), [])
 
+    def test_a_directory_named_like_a_report_is_removed_whole(self):
+        out = self.gather({"lydite-reports-scan": {"scan.json": "{}", "x.json/y": "y"}})
+        self.assertFalse((out / "lydite-reports-scan/x.json").exists())
+        self.assertTrue((out / "lydite-reports-scan/scan.json").is_file())
+
     def test_the_fork_tree_is_never_given_a_credential(self):
         checkout = next(s for s in self.steps if "actions/checkout@" in s.get("uses", ""))
         self.assertIs(checkout["with"]["persist-credentials"], False)
