@@ -68,8 +68,8 @@
 # A fork's pull request posts nothing from here, because GitHub gives its run a
 # read-only token and no OIDC token whatever `permissions:` ask for. Every check
 # still runs and still fails its own job; the verdict and the comment are only
-# rendered, the comment to the job summary. `lydite-fork-publish.yml` computes
-# the referral in a run of its own and posts that alone.
+# rendered, the comment to the job summary. `lydite-clearance.yml` decides and
+# posts the referral when a maintainer comments `/lydite clear`.
 #
 # Nothing records a coverage baseline here, and that is the design rather than
 # an omission. Recording is a push to the `lydite` branch, and this workflow's
@@ -204,7 +204,7 @@ jobs:
       - if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         shell: bash
         run: |
-          echo "::notice::this pull request is from a fork, so this run cannot publish: lydite/referral and the comment are posted by the workflow that calls lydite-fork-publish.yml, and by nothing if this repository has none"
+          echo "::notice::this pull request is from a fork, so this run cannot publish: lydite/referral is posted when a maintainer comments /lydite clear <sha>"
 
   queue:
     name: queue
