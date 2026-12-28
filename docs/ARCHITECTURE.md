@@ -9,10 +9,8 @@ Read this before adding an action or a workflow, or moving work between them. Us
 This repository is how `lydite` runs in GitHub Actions. Each composite action wraps one `lydite` command,
 and the reusable workflows join the actions into the jobs a consumer calls. What a check means, and what
 a comment says, is decided in the `lydite` binary; this repository decides which job runs a command, with
-which token, and how reports travel between jobs. The one exception is a fork's comment:
-`lydite-fork-publish.yml` adds a row that links to the fork's own checks, and rewrites a pass
-as a referral, because a fork's change always waits for a maintainer. So it depends on the keys of a
-report document and on the label of the `referral` row.
+which token, and how reports travel between jobs. The one exception is a fork's verdict:
+`lydite-clearance.yml` posts a pass as a referral, because a fork's change always takes a maintainer.
 
 It is a repository apart from `lydite/lydite` because GitHub checks out the whole repository behind a
 `uses:` on every consumer job, and because the version a consumer pins here is that of the actions'
@@ -35,10 +33,9 @@ The reusable workflows are in `.github/workflows/`:
 
 - `lydite.yml`: everything `lydite` says about a pull request, in one run.
 - `lydite-baseline.yml`: measures a merged commit and records its baseline.
-- `lydite-clearance.yml`: answers a `/lydite` comment.
+- `lydite-clearance.yml`: answers a `/lydite` comment. On a fork's pull request, whose own run cannot
+  write, it first decides and posts the referral.
 - `lydite-referral-publish.yml`: publishes the referral from a comparison another job made.
-- `lydite-fork-publish.yml`: publishes for a fork's pull request, whose own run cannot write. It runs on
-  `pull_request_target`, reads the change and never runs it.
 
 The other files there are this repository's own CI and release. The headers of
 `ci-orchestration.yml`, `gt-sync.yml` and `dependabot-auto-merge.yml` say that `gt` manages them from
@@ -63,8 +60,9 @@ flowchart LR
 - **Invariant:** `lydite-referral-publish.yml` and `lydite-clearance.yml` stay separate files. The relay
   recognises a job by its workflow file, so a job that runs the change's code never shares a file with
   one that may write a gated status through it. (ADR 0051)
-- **Invariant:** `lydite.yml` posts nothing for a fork's pull request, and `lydite-fork-publish.yml` reads
-  none of the fork's artifacts and never posts a pass.
+- **Invariant:** `lydite.yml` posts nothing for a fork's pull request. `lydite-clearance.yml` decides its
+  referral only for a comment by someone with write access, reads none of the fork's artifacts and never
+  posts a measured pass.
 - **Invariant:** a composite action never reaches another action of this repository through `uses:`. Shared
   code is a script called through `github.action_path`, so it comes from the ref the consumer pinned.
   (the header of `fold.sh`)
@@ -107,6 +105,6 @@ each is in the [threat model](THREAT_MODEL.md).
 
 ## What this is not
 
-- Not where a check, a threshold or a comment's wording lives: that is `lydite/lydite`, except for the two
-  rows of a fork's comment that the overview names.
+- Not where a check, a threshold or a comment's wording lives: that is `lydite/lydite`, except for the
+  fork's verdict that the overview names.
 - Not where the relay lives: it is a service `lydite/lydite` holds.

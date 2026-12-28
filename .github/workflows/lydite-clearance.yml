@@ -72,6 +72,22 @@
 #     clearance run. Each is deterministic, so the next run answers the same.
 #     The step fails rather than falling back.
 #
+# A fork's pull request has no `lydite/referral` when the comment arrives: its
+# own run holds a read-only token, and `lydite clearance` refuses a commit with
+# no verdict. So this job decides one first, with `lydite review` against the
+# pull request's base, and posts it. It posts a referral or a failed gate, never
+# a pass, so a fork's change always takes a person. It does so only for a comment
+# by someone with write access: a verdict that is already there is what a plain
+# `/lydite clear` clears, and a fork's author must not be able to put one on a
+# commit nobody has read. A commit that is also open from this repository has its
+# own run to decide it, so this job does not.
+#
+# `/lydite clear <sha>` clears that commit in the same run, so the sha has to be the
+# whole one: a fork can make another commit that starts with the same characters. A
+# comment that names anything else gets no referral, and lydite refuses it. A plain `/lydite clear`
+# is older than the verdict it caused, so lydite refuses it and names the commit;
+# a second one clears it.
+#
 # Nothing here interpolates an expression into a `run:` body. Every value
 # arrives through `env:` and is referenced as a shell variable.
 name: lydite clearance
@@ -113,7 +129,7 @@ jobs:
       contents: read
       # The record a clearance acts on, posted directly when no relay is
       # configured, or by the fallback step below when the relay could not be
-      # reached.
+      # reached. Also the verdict on a fork's commit.
       statuses: write
       # Every reply this command posts — explain, exempt, refuse — as well as
       # the fallback path for a clear itself.
@@ -131,7 +147,8 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/${REPO}/pulls/${NUMBER}" \
-            --jq '"base-branch=" + .base.ref' >> "${GITHUB_OUTPUT}"
+            --jq '"base-branch=" + .base.ref, "fork=" + (.head.repo.full_name != .base.repo.full_name | tostring)' \
+            >> "${GITHUB_OUTPUT}"
 
       # Read, never executed. This checkout is only ever read — the diff
       # against the merge-base, the exemptions file out of the base commit —
@@ -149,6 +166,100 @@ jobs:
       - uses: lydite/actions/setup@v1
         with:
           version: ${{ inputs.lydite-version }}
+
+      # The merge-base is resolved here because `review` would fetch the base
+      # branch, and this checkout holds no credential to fetch with. The comment's
+      # own event does not say which commit to decide, so the document `review` reads
+      # names the one checked out.
+      - id: fork
+        if: steps.pr.outputs.fork == 'true'
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          LOGIN: ${{ github.event.comment.user.login }}
+          BASE_BRANCH: ${{ steps.pr.outputs.base-branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A 404 is a commenter with no access, whom `clearance` answers. Any other
+          # error is no answer, and going on would clear without the verdict.
+          if ! permission=$(gh api "repos/${REPO}/collaborators/${LOGIN}/permission" --jq .permission \
+            2> "${RUNNER_TEMP}/permission.err"); then
+            cat "${RUNNER_TEMP}/permission.err" >&2
+            grep -q 'HTTP 404' "${RUNNER_TEMP}/permission.err"
+            exit 0
+          fi
+          case "${permission}" in
+            admin|maintain|write) ;;
+            *) exit 0 ;;
+          esac
+          head=$(git rev-parse HEAD)
+          open=$(gh api --paginate "repos/${REPO}/pulls?state=open&per_page=100" \
+            --jq '.[] | select(.head.repo.full_name == .base.repo.full_name) | .head.sha')
+          if grep -qx "${head}" <<<"${open}"; then
+            echo "::notice::${head} is also open from this repository, whose own run decides it"
+            exit 0
+          fi
+          base=$(git merge-base HEAD "origin/${BASE_BRANCH}")
+          gh api "repos/${REPO}/pulls/${NUMBER}" |
+            jq --arg sha "${head}" '{number, pull_request: {number, title, head: {sha: $sha}}}' \
+              > "${RUNNER_TEMP}/lydite-fork-event.json"
+          echo "base=${base}" >> "${GITHUB_OUTPUT}"
+
+      # No `reports`: the fork's scan is its own claim, so it is no evidence. Still
+      # `publish`, which is what keeps lydite from building the change's own code to
+      # compare its API.
+      - if: steps.fork.outputs.base != ''
+        uses: lydite/actions/review@v1
+        with:
+          dir: ${{ inputs.dir }}
+          base: ${{ steps.fork.outputs.base }}
+          event: ${{ runner.temp }}/lydite-fork-event.json
+          status-out: ${{ runner.temp }}/lydite-fork-status.json
+          upload-reports: "false"
+
+      # The verdict is written to the commit and `clearance` answers from it: it
+      # clears a referral, and it refuses or explains a failed gate.
+      #
+      # The commit's status is shared by every pull request it is open in, so a
+      # failed gate replaces whatever stands, and a referral replaces nothing.
+      - id: verdict
+        if: steps.fork.outputs.base != ''
+        shell: bash
+        env:
+          STATUS_FILE: ${{ runner.temp }}/lydite-fork-status.json
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=$(jq -r '.sha' "${STATUS_FILE}")
+          state=$(jq -r '.state' "${STATUS_FILE}")
+          description=$(jq -r '.description' "${STATUS_FILE}")
+          echo "state=${state}" >> "${GITHUB_OUTPUT}"
+          if [ "${state}" = success ]; then
+            state=pending
+            description="an exemption covers it, but a change from a fork needs a maintainer - comment /lydite clear"
+          fi
+          standing=$(gh api --paginate "repos/${REPO}/commits/${sha}/status?per_page=100" \
+            --jq '.statuses[] | select(.context == "lydite/referral") | .state')
+          case "${state}:${standing}" in
+            *:|*:error|failure:pending|failure:success) ;;
+            *) exit 0 ;;
+          esac
+          other=$(jq --arg sha "${sha}" '.comment.body | split("\n")[0] | ascii_downcase
+            | test("[0-9a-f]{7}") and (contains($sha) | not)' "${GITHUB_EVENT_PATH}")
+          if [ "${state} ${other}" = "pending true" ]; then
+            echo "::error::the comment does not name ${sha} in full, so no referral is posted for it"
+            exit 0
+          fi
+          gh api -X POST "repos/${REPO}/statuses/${sha}" \
+            -f "state=${state}" \
+            -f context=lydite/referral \
+            -f "description=${description}" \
+            -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
+            --silent
+          echo "posted ${state} to ${sha}"
 
       # The event payload is read from GITHUB_EVENT_PATH, which the runner
       # sets for every job — not a ${{ }} expression, so this is not the
@@ -177,6 +288,7 @@ jobs:
         env:
           DIR: ${{ inputs.dir }}
           BASE_BRANCH: ${{ steps.pr.outputs.base-branch }}
+          VERDICT: ${{ steps.verdict.outputs.state }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -185,6 +297,10 @@ jobs:
             --surfaces "${RUNNER_TEMP}/lydite-clearance-no-comparison.json" \
             --status-out "${RUNNER_TEMP}/lydite-status.json"
           if [ -f "${RUNNER_TEMP}/lydite-status.json" ]; then
+            if [ "${VERDICT}" = failure ]; then
+              echo "::error::the isolation gate failed in this run, so no clearance is recorded"
+              exit 1
+            fi
             echo "rendered=true" >> "${GITHUB_OUTPUT}"
           fi
 

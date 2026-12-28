@@ -59,7 +59,7 @@ jobs:
           printf 'shellcheck %s\n' "${scripts[@]}"
           shellcheck "${scripts[@]}"
 
-      - name: test the fork publishing steps
+      - name: test the steps a fork depends on
         run: python3 .github/tests/test_fork_pull_request.py
 
       - name: validate composite actions

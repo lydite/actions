@@ -191,8 +191,7 @@ runs:
     # here can a 403 be failed on without failing a live race.
     #
     # A fork's pull request reaches none of this. Its run cannot mint an OIDC
-    # token and its own token is read-only, so it passes `post: false` and
-    # `lydite-fork-publish.yml` posts for it.
+    # token and its own token is read-only, so it passes `post: false`.
     - id: relay
       if: inputs.post == 'true' && inputs.relay != ''
       shell: bash

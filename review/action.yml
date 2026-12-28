@@ -54,6 +54,12 @@ inputs:
       credential; empty fetches `base-branch` and resolves the merge-base
     required: false
     default: ""
+  event:
+    description: >
+      with `publish`, a document naming the pull request, for a run whose own event
+      does not; empty reads the run's event
+    required: false
+    default: ""
   reports:
     description: >
       a directory holding the licence and SCA evidence an exemption conditioned
@@ -94,6 +100,7 @@ runs:
         PUBLISH: ${{ inputs.publish }}
         BASE_BRANCH: ${{ inputs.base-branch }}
         BASE: ${{ inputs.base }}
+        EVENT: ${{ inputs.event }}
         REPORTS: ${{ inputs.reports }}
         STATUS_OUT: ${{ inputs.status-out }}
         GITHUB_TOKEN: ${{ inputs.token }}
@@ -111,6 +118,9 @@ runs:
         fi
         if [ -n "${BASE}" ]; then
           args+=(--base "${BASE}")
+        fi
+        if [ -n "${EVENT}" ]; then
+          args+=(--event "${EVENT}")
         fi
         if [ -n "${REPORTS}" ] && [ -f "${REPORTS}/scan.json" ]; then
           help="$(lydite review --help 2>&1 || true)"
