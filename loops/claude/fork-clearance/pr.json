@@ -4423,16 +4423,430 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/lydite-clearance.yml:245-262"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 262,
+        "failure_scenario": "Commit S was open from this repository into main, and its own run posted `failure`. The pull request was then retargeted to another base, or reopened against one where the gate passes, and its own run posted `success`. The history, newest first, is [success, failure]. That pull request is closed, and a fork opens S into main, so the `fork` step does not skip it. Someone with write access comments `/lydite explain` or `/lydite clear S` (trigger: the issue_comment job condition at lydite-clearance.yml:121-123). `lydite review` yields state=failure. `standing \"success failure pending\"` returns the old failure, the right-hand test is true, and the step exits 0 with no POST. The newest status is still `success`, so the fork's pull request satisfies the required check although its gate failed in this run. The same branch leaves [pending, failure] unrepaired if an earlier run was cancelled or hit an API error between its pending post and the put-back. A later run from a pull request whose gate passes then exits at the same line with VERDICT=pending, and `lydite clearance` sees a pending referral it can clear.",
+        "fingerprint": "09718a5c2abd",
+        "issue": "`standing` returns any `failure` in the commit's whole status history ahead of newer statuses, and the verdict step exits without posting when it finds one. So a gate that fails in this run is not written when an older failure exists, even if the newest `lydite/referral` on the commit is `success` or `pending`. The required status stays green (or clearable) on a change whose isolation gate has just failed. This contradicts the step's own comment ('a failed gate replaces whatever stands') and the README's statement that a failed gate counts in every pull request. The deleted lydite-fork-publish.yml always posted a `failure`. The tests only cover a history with a single state, so they pass with this defect.",
+        "origin": "introduced",
+        "path": ".github/workflows/lydite-clearance.yml",
+        "roots": [
+          5071415296
+        ],
+        "severity": "RED",
+        "start_line": 259
+      },
+      "fingerprint": "09718a5c2abd",
+      "fix_files": [
+        ".github/workflows/lydite-clearance.yml",
+        ".github/tests/test_fork_pull_request.py"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "0a9c626e5e49c4a437f18b1ba2280973325966cb",
+        "fingerprints": [
+          "bb68b3f86913",
+          "9b203fdf84f2",
+          "c8509aaaae21",
+          "78d77043678f",
+          "5b713a82cf82",
+          "57f93a82de95",
+          "31a0fc10bdfe",
+          "d260be932790"
+        ]
+      },
+      "line": 259,
+      "loses": "The consumer's maintainers: a fork's change whose gate failed keeps a green or clearable lydite/referral.",
+      "needs": [
+        {
+          "condition": "the commit has a failure in its history with a newer success or pending on top",
+          "line": ".github/workflows/lydite-clearance.yml:248"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 2,
+      "path": ".github/workflows/lydite-clearance.yml",
+      "reachable_by": ".github/workflows/lydite-clearance.yml:121",
+      "reason": "The history logic keeps causing findings. Proposed: read only the current status, let a failed gate replace it and a referral fill it only when it is empty, with no put-back.",
+      "redesign": true,
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:gate-bypass",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/lydite-clearance.yml:259-262",
+        ".github/workflows/lydite-clearance.yml:403-409"
+      ],
+      "finding": {
+        "category": "security:gate-bypass",
+        "end_line": 262,
+        "failure_scenario": "The trigger is a `/lydite` comment by a maintainer on a fork's pull request (lydite-clearance.yml:121-123). The fork's author chooses the commit and which branches it is opened into. They open commit X, which edits `.lydite/exemptions.yml` plus other files, into `main`, where the gate fails, and into `release`, where the merge-base makes it only a referral. A maintainer comments `/lydite clear X` on both. The `release` run finds a pending referral and `lydite clearance` accepts it. The `main` run then posts `failure`. The `release` run ends by posting `success` (lines 404-409) without re-reading the history. The history, newest first, is now [success, failure, pending], so X is green on the `main` pull request. Any later `/lydite` comment there recomputes state=failure, but `standing \"success failure pending\"` returns the old failure, line 260 is true and the step exits 0 without posting. The success stays permanently. No race is needed if this repository's own run posts `success` on X after the failure, from a temporary pull request that is then closed. The pending case fails the same way: with [pending, failure], left by a run cancelled between its post and its put-back, the step exits without restoring the failure, VERDICT is `pending`, and the clearance goes through.",
+        "fingerprint": "9d138e0f18a8",
+        "issue": "The guard that decides whether to post compares against any failure in the commit's history, not the status now in force. `standing` sorts a failure ahead of newer entries, so once a commit has ever had a `failure`, no later run posts one again, even when a newer `success` or `pending` is what GitHub enforces. This breaks the step's own rule that \"a failed gate replaces whatever stands\". A fork's change that fails the isolation gate, which must never be clearable, keeps a green `lydite/referral` and can be merged. The deleted `lydite-fork-publish.yml` posted a `failure` unconditionally and re-posted an older failure when the newest status was something else. Overlaps the correctness axis.",
+        "origin": "introduced",
+        "path": ".github/workflows/lydite-clearance.yml",
+        "roots": [
+          5071415299
+        ],
+        "severity": "RED",
+        "start_line": 259
+      },
+      "fingerprint": "9d138e0f18a8",
+      "fix_files": [
+        ".github/workflows/lydite-clearance.yml",
+        ".github/tests/test_fork_pull_request.py"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "0a9c626e5e49c4a437f18b1ba2280973325966cb",
+        "fingerprints": [
+          "bb68b3f86913",
+          "9b203fdf84f2",
+          "c8509aaaae21",
+          "78d77043678f",
+          "5b713a82cf82",
+          "57f93a82de95",
+          "31a0fc10bdfe",
+          "d260be932790"
+        ]
+      },
+      "line": 259,
+      "loses": "The consumer's maintainers: a fork's change whose gate failed keeps a green or clearable lydite/referral.",
+      "needs": [
+        {
+          "condition": "a newer success or pending lands on top of the commit's failure",
+          "line": ".github/workflows/lydite-clearance.yml:404"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 2,
+      "path": ".github/workflows/lydite-clearance.yml",
+      "reachable_by": ".github/workflows/lydite-clearance.yml:121",
+      "reason": "The history logic keeps causing findings. Proposed: read only the current status, so a later comment always posts the failed gate again.",
+      "redesign": true,
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/lydite-clearance.yml:264-269"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 269,
+        "failure_scenario": "Commit S is open from forks in several pull requests, and people with write access comment `/lydite` on them at about the same time. Run B finds no earlier status and posts `pending`. Run C has posted a clearance `success` since B's first read. B evaluates `other=$(standing \"success failure\")` and gets `success`. Run A, on a pull request where the gate fails, now posts `failure`. B then posts `success` from its stale read. The newest status is `success`, and rerunning A does not repair it, because A finds its own older failure in the history and exits at line 260.",
+        "fingerprint": "35982cc0cd5b",
+        "issue": "The put-back reads the history once and then posts what it read, with no check afterwards. If it read a `success` and another run posts a `failure` before the put-back lands, the put-back writes `success` over the failed gate. The job has no `concurrency`, and the comment says runs are not ordered, so nothing prevents this interleaving. A change whose isolation gate failed ends with a green required status.",
+        "origin": "introduced",
+        "path": ".github/workflows/lydite-clearance.yml",
+        "roots": [
+          5071415302
+        ],
+        "severity": "RED",
+        "start_line": 264
+      },
+      "fingerprint": "35982cc0cd5b",
+      "fix_files": [
+        ".github/workflows/lydite-clearance.yml",
+        ".github/tests/test_fork_pull_request.py"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "0a9c626e5e49c4a437f18b1ba2280973325966cb",
+        "fingerprints": [
+          "bb68b3f86913",
+          "9b203fdf84f2",
+          "c8509aaaae21",
+          "78d77043678f",
+          "5b713a82cf82",
+          "57f93a82de95",
+          "31a0fc10bdfe",
+          "d260be932790"
+        ]
+      },
+      "line": 264,
+      "loses": "The consumer's maintainers: a fork's change whose gate failed keeps a green or clearable lydite/referral.",
+      "needs": [
+        {
+          "condition": "another run posts a clearance between this run's first read and its second",
+          "line": ".github/workflows/lydite-clearance.yml:265"
+        },
+        {
+          "condition": "a third run posts a failure between this run's second read and its put-back",
+          "line": ".github/workflows/lydite-clearance.yml:267"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 2,
+      "path": ".github/workflows/lydite-clearance.yml",
+      "reachable_by": ".github/workflows/lydite-clearance.yml:121",
+      "reason": "The put-back is what writes the stale success. Proposed: remove the put-back.",
+      "redesign": true,
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:lost-re-evaluation",
+      "commit": "16f7950ccc7a213b5390e7a21d81f5797de89280",
+      "decision": "escalate",
+      "dismissal_check": null,
+      "escalation": "reproduced",
+      "evidence": [
+        ".github/workflows/lydite-clearance.yml:121-123",
+        "README.md:113-115"
+      ],
+      "finding": {
+        "category": "security:lost-re-evaluation",
+        "end_line": 80,
+        "failure_scenario": "A fork's author, who can edit their own pull request's base, opens commit X into a branch `dev` that already holds an exemptions edit `main` lacks. X builds on it and changes only code, so the gate gives a referral. A maintainer comments `/lydite clear X` and `success` is posted. The author then retargets the pull request to `main`, where the diff is the exemptions edit together with code and the isolation gate fails. At the base commit, the `pull_request_target` `edited` run computed that and posted `failure` over the clearance. Now no run decides anything, and `lydite/referral` stays green on a change the README says \"cannot be cleared\". Unconfirmed: whether a given consumer has a branch whose exemptions differ from `main` in this way.",
+        "fingerprint": "826f1e2edd5b",
+        "issue": "The change removes the automatic re-check of the isolation gate when a fork's pull request is retargeted or its commit is opened into another branch. The deleted workflow ran on `opened`, `reopened`, `synchronize` and `edited` with a base change, and its `failure` replaced a clearance already given. Now a verdict is computed only when someone with write access comments, so a clearance measured against one base stands for a base where the gate would fail. The threat model accepts that a clearance is shared across pull requests at one commit. This change widens that risk, because nothing withdraws the clearance when the gate fails for the new base. The owner should confirm that. The fork's author has no write access; the clearance itself still needs a maintainer.",
+        "origin": "introduced",
+        "path": ".github/workflows/lydite-clearance.yml",
+        "roots": [
+          5071415308
+        ],
+        "severity": "AMBER",
+        "start_line": 79
+      },
+      "fingerprint": "826f1e2edd5b",
+      "fix_files": [
+        "README.md",
+        "docs/THREAT_MODEL.md"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 79,
+      "loses": "The consumer's maintainers: a fork's change whose gate failed keeps a green or clearable lydite/referral.",
+      "needs": [
+        {
+          "condition": "a branch whose exemptions file differs from the default branch's, which the fork targeted first",
+          "line": "README.md:113"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": ".github/workflows/lydite-clearance.yml",
+      "reachable_by": ".github/workflows/lydite-clearance.yml:121",
+      "reason": "The README and the accepted-risk row say that a clearance stands when the base changes, and how to decide the commit again. Withdrawing it automatically needs the pull_request_target trigger GitHub blocks. The owner is asked to confirm the risk.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "documentation only, no test",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "escalate",
+      "dismissal_check": null,
+      "escalation": "no-repro",
+      "evidence": [
+        "README.md:92-95",
+        ".agentic-toolkit/memory/candidates/20261228-pull-request-target-is-blocked-by-default.md:7-10"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 95,
+        "failure_scenario": "A consumer has the documented `pull_request_target` workflow with `uses: lydite/actions/.github/workflows/lydite-fork-publish.yml@v1`. The release moves `v1` to a commit without that file. The next fork pull request that is opened, pushed to or edited starts a run that fails at startup. No `lydite/referral` status or comment appears, where the same event produced both before.",
+        "fingerprint": "db2cdfc61a2e",
+        "issue": "The change deletes the reusable workflow `lydite-fork-publish.yml`, which the base README tells consumers to call at `@v1`, and `v1` is a floating tag. Once the tag moves, every consumer who followed that documentation has a workflow that fails at startup. They also lose behaviour: the referral status posted as soon as a fork's pull request opens, and the standing comment showing the referral. Nothing replaces the comment. The README line is the only notice, and a consumer already on `@v1` has no reason to reread it. I could not confirm whether the file was already in a released `v1`.",
+        "origin": "introduced",
+        "path": "README.md",
+        "roots": [
+          5071415315
+        ],
+        "severity": "AMBER",
+        "start_line": 94
+      },
+      "fingerprint": "db2cdfc61a2e",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 94,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "README.md",
+      "reachable_by": null,
+      "reason": "no repro: ran the workflow from v1.6.0 for real on lydite/lydite, the one repository known to call it. GitHub refused the run at startup with no jobs, because it blocks pull_request_target in public repositories by default. The removal is marked breaking and the README tells a caller to delete it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "conventions:architecture",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/lydite-clearance.yml:240-243",
+        "docs/ARCHITECTURE.md:63-65"
+      ],
+      "finding": {
+        "category": "conventions:architecture",
+        "end_line": 65,
+        "failure_scenario": "The job that decides a fork's verdict is now the same job that can write `success` to `lydite/referral`. Under the base invariant, the job that decided a fork's verdict could never write a pass at all. If the owner does not notice the rewrite, a later error in the verdict step's put-back (line 267) can leave a pass on a fork's commit without breaking the reworded invariant.",
+        "fingerprint": "781760ee1b0b",
+        "issue": "The change rewrites a stated invariant to match its own code. The base docs/ARCHITECTURE.md says `lydite-fork-publish.yml` 'reads none of the fork's artifacts and never posts a pass'. The new text moves the duty to lydite-clearance.yml and weakens it to 'never posts a measured pass', since that workflow does post `success` for a clearance and can repost another run's `success`. review-notes/architecture.md says such a rewrite is itself the finding, for the owner to confirm.",
+        "origin": "introduced",
+        "path": "docs/ARCHITECTURE.md",
+        "roots": [
+          5071415322
+        ],
+        "severity": "AMBER",
+        "start_line": 63
+      },
+      "fingerprint": "781760ee1b0b",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 63,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "No place that posts lydite/referral posts a measured pass, so nothing breaks the stated invariant.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "docs/ARCHITECTURE.md",
+      "reachable_by": null,
+      "reason": "The old sentence was about a workflow that is gone, and the new one matches the code. The scenario needs a later edit that breaks it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/lydite-clearance.yml:399-402",
+        "README.md:326-330",
+        "review/action.yml:122-124"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 124,
+        "failure_scenario": "A consumer calls lydite-clearance.yml with `lydite-version` pinned to a release whose `review` has no `--event`. A maintainer comments `/lydite clear <sha>` on a fork's pull request. The `fork` step sets `base`, and the review action runs `lydite review ... --event ...`. lydite rejects the flag and exits 1 with no review.json, so the action reports 'reached no verdict' and fails. The `verdict` and `clearance` steps are skipped, so the fork's pull request cannot be cleared, and `/lydite explain` goes unanswered too.",
+        "fingerprint": "d267639dfde1",
+        "issue": "`--event` is passed to `lydite review` without checking that the installed release supports it, although `lydite-version` is a caller's input and this action already probes `lydite review --help` before passing `--reports`. With a pinned release that lacks the flag, the review step fails before the `clearance` step runs. A maintainer's `/lydite` command on a fork's pull request then gets no reply and no status, and the README names no minimum version. I could not read lydite's source to confirm which release introduced `review --event`.",
+        "origin": "introduced",
+        "path": "review/action.yml",
+        "roots": [
+          5071415325
+        ],
+        "severity": "AMBER",
+        "start_line": 122
+      },
+      "fingerprint": "d267639dfde1",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 122,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Only lydite-clearance.yml passes `event`, it already needs v0.2.1, and an older pin fails the step with lydite's own error.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "review/action.yml",
+      "reachable_by": null,
+      "reason": "Every release from v0.2.1 on has `review --event`, and an older one cannot record a clearance here anyway.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "0a9c626e5e49c4a437f18b1ba2280973325966cb",
-    "pass": 2,
-    "review_base": "104eeb13085b7a1494d23b775bf96b3a4f577f06",
-    "started": "2026-12-28T07:33:52Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "741f1639fad4cc30acc17b78479a26302088e35a",
   "phase": "pr",
   "steps": [
@@ -4456,6 +4870,27 @@
       "head_before": "104eeb13085b7a1494d23b775bf96b3a4f577f06",
       "pass": 1,
       "recorded": "2026-12-28T07:29:47Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "16f7950ccc7a213b5390e7a21d81f5797de89280"
+      ],
+      "fingerprints": [
+        "09718a5c2abd",
+        "35982cc0cd5b",
+        "781760ee1b0b",
+        "826f1e2edd5b",
+        "9d138e0f18a8",
+        "d267639dfde1",
+        "db2cdfc61a2e"
+      ],
+      "head_after": "16f7950ccc7a213b5390e7a21d81f5797de89280",
+      "head_before": "0a9c626e5e49c4a437f18b1ba2280973325966cb",
+      "pass": 2,
+      "recorded": "2026-12-28T07:38:49Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
