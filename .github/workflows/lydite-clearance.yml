@@ -82,7 +82,9 @@
 # commit nobody has read. A commit that is also open from this repository has its
 # own run to decide it, so this job does not.
 #
-# `/lydite clear <sha>` clears that commit in the same run. A plain `/lydite clear`
+# `/lydite clear <sha>` clears that commit in the same run, so the sha has to be the
+# whole one: a fork can make another commit that starts with the same characters. For
+# a shortened one no referral is posted, and lydite refuses it. A plain `/lydite clear`
 # is older than the verdict it caused, so lydite refuses it and names the commit;
 # a second one clears it.
 #
@@ -221,14 +223,13 @@ jobs:
       # clears a referral, and it refuses or explains a failed gate.
       #
       # The commit's status is shared by every pull request it is open in, so a
-      # failed gate replaces whatever stands, and a referral replaces nothing. Runs
-      # are not ordered: one that posts a referral reads the history again and puts
-      # back a verdict another run posted since it looked.
+      # failed gate replaces whatever stands, and a referral replaces nothing.
       - id: verdict
         if: steps.fork.outputs.base != ''
         shell: bash
         env:
           STATUS_FILE: ${{ runner.temp }}/lydite-fork-status.json
+          COMMENT: ${{ github.event.comment.body }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -241,32 +242,24 @@ jobs:
             state=pending
             description="an exemption covers it, but a change from a fork needs a maintainer - comment /lydite clear"
           fi
-          # The newest of the given states in the commit's history, a failure first.
-          standing() {
-            gh api --paginate "repos/${REPO}/commits/${sha}/statuses?per_page=100" |
-              jq -cs --arg states "$1" 'add | map(select(.context == "lydite/referral" and (.state | inside($states))))
-                | (map(select(.state == "failure")) + .)[0] // empty'
-          }
-          post() {
-            gh api -X POST "repos/${REPO}/statuses/${sha}" \
-              -f "state=$1" \
-              -f context=lydite/referral \
-              -f "description=$2" \
-              -f "target_url=$3" \
-              --silent
-            echo "posted $1 to ${sha}"
-          }
-          earlier=$(standing "success failure pending")
-          if [ -n "${earlier}" ] && { [ "${state}" = pending ] || [ "$(jq -r .state <<<"${earlier}")" = failure ]; }; then
+          standing=$(gh api --paginate "repos/${REPO}/commits/${sha}/status?per_page=100" \
+            --jq '.statuses[] | select(.context == "lydite/referral") | .state')
+          case "${state}:${standing}" in
+            pending:|failure:|failure:pending|failure:success) ;;
+            *) exit 0 ;;
+          esac
+          read -r _ verb named _ <<<"${COMMENT%%[$'\r\n']*}"
+          if [ "${state} ${verb}" = "pending clear" ] && [ -n "${named}" ] && [ "${#named}" -lt 40 ]; then
+            echo "::error::${named} is not a full sha, so no referral is posted for ${sha}"
             exit 0
           fi
-          post "${state}" "${description}" "$(jq -r '.target_url // ""' "${STATUS_FILE}")"
-          if [ "${state}" = pending ]; then
-            other=$(standing "success failure")
-            if [ -n "${other}" ]; then
-              post "$(jq -r .state <<<"${other}")" "$(jq -r '.description // ""' <<<"${other}")" "$(jq -r '.target_url // ""' <<<"${other}")"
-            fi
-          fi
+          gh api -X POST "repos/${REPO}/statuses/${sha}" \
+            -f "state=${state}" \
+            -f context=lydite/referral \
+            -f "description=${description}" \
+            -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
+            --silent
+          echo "posted ${state} to ${sha}"
 
       # The event payload is read from GITHUB_EVENT_PATH, which the runner
       # sets for every job — not a ${{ }} expression, so this is not the

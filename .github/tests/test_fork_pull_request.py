@@ -383,24 +383,20 @@ class ForkClearance(Case):
 
     URL = "https://github.com/acme/app/actions/runs/2"
 
-    def post(self, state, *standing, meanwhile=()):
-        """Runs the verdict step on a commit whose referrals are `standing`, newest first, and returns the
-        states it posted. `meanwhile` is what the history holds once the step has posted."""
+    def post(self, state, standing="", comment="/lydite explain"):
+        """Runs the verdict step on a commit whose referral is `standing`, and returns the states it posted."""
         self.calls.write_text("")
         status = self.temp / "status.json"
         status.write_text(json.dumps({"sha": HEAD, "state": state, "context": "lydite/referral",
                                       "description": "the verdict", "target_url": self.URL}))
-
-        def referrals(states):
-            return json.dumps([{"context": "lydite/referral", "state": state, "description": f"{state} by another run",
-                                "target_url": "https://example.com/other"} for state in states])
-        # The referrals are on the second page, which `gh` reads only when told to.
-        (self.tmp / "first.json").write_text(json.dumps([{"context": "ci", "state": "failure"}]))
-        (self.tmp / "second.json").write_text(referrals(standing))
-        (self.tmp / "meanwhile.json").write_text(referrals(["pending", *meanwhile]))
-        self.stub("gh", f'cd "{self.tmp}"; if [ "$2" = -X ]; then cp meanwhile.json second.json; exit 0; fi; '
-                        'cat first.json; case "$*" in *--paginate*) cat second.json ;; esac')
-        done = self.run_step(by_id(self.steps, "verdict"), REPO="acme/app", STATUS_FILE=str(status))
+        # The referral is on the second page, which `gh` reads only when told to.
+        (self.tmp / "first.json").write_text(json.dumps({"statuses": [{"context": "ci", "state": "failure"}]}))
+        (self.tmp / "second.json").write_text(json.dumps({"statuses": [
+            {"context": "lydite/referral", "state": standing}] if standing else []}))
+        self.stub("gh", f'cd "{self.tmp}"; [ "$2" != -X ] || exit 0; pages=first.json; '
+                        f'case "$*" in *--paginate*) pages="first.json second.json" ;; esac; jq -r "${{@: -1}}" $pages')
+        done = self.run_step(by_id(self.steps, "verdict"), REPO="acme/app", COMMENT=comment,
+                             STATUS_FILE=str(status))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.outputs()["state"], state)
         self.posted = [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
@@ -429,11 +425,13 @@ class ForkClearance(Case):
                 self.assertEqual(self.post("failure", standing), ["failure"])
         self.assertEqual(self.post("failure", "failure"), [])
 
-    def test_a_verdict_another_run_posted_meanwhile_is_put_back(self):
-        for meanwhile, kept in ((["success"], "success"), (["failure"], "failure"), (["success", "failure"], "failure")):
-            with self.subTest(meanwhile=meanwhile):
-                self.assertEqual(self.post("pending", meanwhile=meanwhile), ["pending", kept])
-                self.assertIn(f"-f description={kept} by another run -f target_url=https://example.com/other", self.posted[1])
+    def test_a_shortened_sha_gets_no_referral_to_clear(self):
+        for comment, posted in ((f"/lydite clear {HEAD[:7]}", []), (f"/lydite  clear {HEAD[:39]} please\r\nmore", []),
+                                (f"/lydite clear {HEAD}\r\n", ["pending"]), ("/lydite clear \r\nit is fine", ["pending"]),
+                                ("/lydite clear", ["pending"]), ("/lydite exempt docs", ["pending"])):
+            with self.subTest(comment=comment):
+                self.assertEqual(self.post("pending", comment=comment), posted)
+        self.assertEqual(self.post("failure", comment=f"/lydite clear {HEAD[:7]}"), ["failure"])
 
     def test_a_run_whose_gate_failed_records_no_clearance(self):
         """Another run can replace the failure before `lydite` reads it."""

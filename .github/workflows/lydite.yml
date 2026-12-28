@@ -204,7 +204,7 @@ jobs:
       - if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         shell: bash
         run: |
-          echo "::notice::this pull request is from a fork, so this run cannot publish: lydite/referral is posted when a maintainer comments /lydite clear <sha>"
+          echo "::notice::this pull request is from a fork, so this run cannot publish: lydite/referral is posted when a maintainer comments /lydite clear <full sha>"
 
   queue:
     name: queue
