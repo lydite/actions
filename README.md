@@ -98,7 +98,8 @@ Read the change, then comment `/lydite clear <sha>` with the full sha of the com
 clearance run decides the referral for that commit, posts it and clears it.
 
 - **Name the commit in full.** The fork can push while you read, and can make another commit that starts
-  with the same few characters. A shortened sha is refused on a commit that has no referral yet.
+  with the same few characters. On a commit that has no
+  referral yet, a shortened sha is refused.
 - **A plain `/lydite clear` acts on the newest commit.** The first one posts the referral and answers with
   the commit; the next one clears it, as does one that follows any other `/lydite` comment by someone with
   write access. Check that the commit in the answer is the one you read.

@@ -83,8 +83,8 @@
 # own run to decide it, so this job does not.
 #
 # `/lydite clear <sha>` clears that commit in the same run, so the sha has to be the
-# whole one: a fork can make another commit that starts with the same characters. For
-# a shortened one no referral is posted, and lydite refuses it. A plain `/lydite clear`
+# whole one: a fork can make another commit that starts with the same characters. A
+# comment that names anything else gets no referral, and lydite refuses it. A plain `/lydite clear`
 # is older than the verdict it caused, so lydite refuses it and names the commit;
 # a second one clears it.
 #
@@ -229,7 +229,6 @@ jobs:
         shell: bash
         env:
           STATUS_FILE: ${{ runner.temp }}/lydite-fork-status.json
-          COMMENT: ${{ github.event.comment.body }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -245,12 +244,13 @@ jobs:
           standing=$(gh api --paginate "repos/${REPO}/commits/${sha}/status?per_page=100" \
             --jq '.statuses[] | select(.context == "lydite/referral") | .state')
           case "${state}:${standing}" in
-            pending:|failure:|failure:pending|failure:success) ;;
+            *:|*:error|failure:pending|failure:success) ;;
             *) exit 0 ;;
           esac
-          read -r _ verb named _ <<<"${COMMENT%%[$'\r\n']*}"
-          if [ "${state} ${verb}" = "pending clear" ] && [ -n "${named}" ] && [ "${#named}" -lt 40 ]; then
-            echo "::error::${named} is not a full sha, so no referral is posted for ${sha}"
+          other=$(jq --arg sha "${sha}" '.comment.body | split("\n")[0] | ascii_downcase
+            | test("[0-9a-f]{7}") and (contains($sha) | not)' "${GITHUB_EVENT_PATH}")
+          if [ "${state} ${other}" = "pending true" ]; then
+            echo "::error::the comment does not name ${sha} in full, so no referral is posted for it"
             exit 0
           fi
           gh api -X POST "repos/${REPO}/statuses/${sha}" \

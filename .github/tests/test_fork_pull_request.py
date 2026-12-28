@@ -389,14 +389,14 @@ class ForkClearance(Case):
         status = self.temp / "status.json"
         status.write_text(json.dumps({"sha": HEAD, "state": state, "context": "lydite/referral",
                                       "description": "the verdict", "target_url": self.URL}))
+        (self.tmp / "event.json").write_text(json.dumps({"comment": {"body": comment}}))
         # The referral is on the second page, which `gh` reads only when told to.
         (self.tmp / "first.json").write_text(json.dumps({"statuses": [{"context": "ci", "state": "failure"}]}))
         (self.tmp / "second.json").write_text(json.dumps({"statuses": [
             {"context": "lydite/referral", "state": standing}] if standing else []}))
         self.stub("gh", f'cd "{self.tmp}"; [ "$2" != -X ] || exit 0; pages=first.json; '
                         f'case "$*" in *--paginate*) pages="first.json second.json" ;; esac; jq -r "${{@: -1}}" $pages')
-        done = self.run_step(by_id(self.steps, "verdict"), REPO="acme/app", COMMENT=comment,
-                             STATUS_FILE=str(status))
+        done = self.run_step(by_id(self.steps, "verdict"), REPO="acme/app", STATUS_FILE=str(status))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.outputs()["state"], state)
         self.posted = [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
@@ -420,14 +420,19 @@ class ForkClearance(Case):
                     self.assertEqual(self.post(state, standing), [])
 
     def test_a_failed_gate_replaces_any_other_verdict(self):
-        for standing in ("success", "pending"):
+        for standing in ("success", "pending", "error"):
             with self.subTest(standing=standing):
                 self.assertEqual(self.post("failure", standing), ["failure"])
         self.assertEqual(self.post("failure", "failure"), [])
 
-    def test_a_shortened_sha_gets_no_referral_to_clear(self):
+    def test_a_referral_replaces_an_error_which_nothing_can_clear(self):
+        self.assertEqual(self.post("pending", "error"), ["pending"])
+
+    def test_a_comment_naming_another_commit_gets_no_referral_to_clear(self):
         for comment, posted in ((f"/lydite clear {HEAD[:7]}", []), (f"/lydite  clear {HEAD[:39]} please\r\nmore", []),
-                                (f"/lydite clear {HEAD}\r\n", ["pending"]), ("/lydite clear \r\nit is fine", ["pending"]),
+                                (f"/lydite clear\u00a0{HEAD[:7]}", []), ("/lydite clear " + "b" * 40, []),
+                                (f"/lydite clear {HEAD}\r\n", ["pending"]), ("/lydite clear \r\nlike bbbbbbb", ["pending"]),
+                                (f"/lydite clear {HEAD.upper()}", ["pending"]),
                                 ("/lydite clear", ["pending"]), ("/lydite exempt docs", ["pending"])):
             with self.subTest(comment=comment):
                 self.assertEqual(self.post("pending", comment=comment), posted)
