@@ -79,7 +79,8 @@
 # a pass, so a fork's change always takes a person. It does so only for a comment
 # by someone with write access: a verdict that is already there is what a plain
 # `/lydite clear` clears, and a fork's author must not be able to put one on a
-# commit nobody has read.
+# commit nobody has read. A commit that is also open from this repository has its
+# own run to decide it, so this job does not.
 #
 # `/lydite clear <sha>` clears that commit in the same run. A plain `/lydite clear`
 # is older than the verdict it caused, so lydite refuses it and names the commit;
@@ -191,8 +192,14 @@ jobs:
             admin|maintain|write) ;;
             *) exit 0 ;;
           esac
-          base=$(git merge-base HEAD "origin/${BASE_BRANCH}")
           head=$(git rev-parse HEAD)
+          open=$(gh api --paginate "repos/${REPO}/pulls?state=open&per_page=100" \
+            --jq '.[] | select(.head.repo.full_name == .base.repo.full_name) | .head.sha')
+          if grep -qx "${head}" <<<"${open}"; then
+            echo "::notice::${head} is also open from this repository, whose own run decides it"
+            exit 0
+          fi
+          base=$(git merge-base HEAD "origin/${BASE_BRANCH}")
           gh api "repos/${REPO}/pulls/${NUMBER}" |
             jq --arg sha "${head}" '{number, pull_request: {number, title, head: {sha: $sha}}}' \
               > "${RUNNER_TEMP}/lydite-fork-event.json"
@@ -210,47 +217,55 @@ jobs:
           status-out: ${{ runner.temp }}/lydite-fork-status.json
           upload-reports: "false"
 
-      # A verdict that stands is left alone. The commit's status is shared by every
-      # pull request it is open in, so replacing one would change the answer for a
-      # pull request nobody commented on, and a newer referral would refuse the plain
-      # `/lydite clear` that answers it.
+      # The verdict is written to the commit and `clearance` answers from it: it
+      # clears a referral, and it refuses or explains a failed gate.
       #
-      # A gate that fails here is the answer to the comment, whatever stands: the job
-      # says so and stops, and nothing after it can clear the commit.
+      # The commit's status is shared by every pull request it is open in, so a
+      # failed gate replaces whatever stands, and a referral replaces nothing. Runs
+      # are not ordered: one that posts a referral reads the history again and puts
+      # back a verdict another run posted since it looked.
       - id: verdict
         if: steps.fork.outputs.base != ''
         shell: bash
         env:
           STATUS_FILE: ${{ runner.temp }}/lydite-fork-status.json
           REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.issue.number }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sha=$(jq -r '.sha' "${STATUS_FILE}")
           state=$(jq -r '.state' "${STATUS_FILE}")
           description=$(jq -r '.description' "${STATUS_FILE}")
+          echo "state=${state}" >> "${GITHUB_OUTPUT}"
           if [ "${state}" = success ]; then
             state=pending
             description="an exemption covers it, but a change from a fork needs a maintainer - comment /lydite clear"
           fi
-          standing=$(gh api --paginate "repos/${REPO}/commits/${sha}/status?per_page=100" \
-            --jq '.statuses[] | select(.context == "lydite/referral") | .state')
-          if [ -z "${standing}" ]; then
+          # The newest of the given states in the commit's history, a failure first.
+          standing() {
+            gh api --paginate "repos/${REPO}/commits/${sha}/statuses?per_page=100" |
+              jq -cs --arg states "$1" 'add | map(select(.context == "lydite/referral" and (.state | inside($states))))
+                | (map(select(.state == "failure")) + .)[0] // empty'
+          }
+          post() {
             gh api -X POST "repos/${REPO}/statuses/${sha}" \
-              -f "state=${state}" \
+              -f "state=$1" \
               -f context=lydite/referral \
-              -f "description=${description}" \
-              -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
+              -f "description=$2" \
+              -f "target_url=$3" \
               --silent
-            echo "posted ${state} to ${sha}"
+            echo "posted $1 to ${sha}"
+          }
+          earlier=$(standing "success failure pending")
+          if [ -n "${earlier}" ] && { [ "${state}" = pending ] || [ "$(jq -r .state <<<"${earlier}")" = failure ]; }; then
+            exit 0
           fi
-          if [ "${state}" = failure ]; then
-            gh api -X POST "repos/${REPO}/issues/${NUMBER}/comments" \
-              -f "body=Nothing was cleared at ${sha}: ${description}. This takes a new commit." \
-              --silent
-            echo "::error::${description}"
-            exit 1
+          post "${state}" "${description}" "$(jq -r '.target_url // ""' "${STATUS_FILE}")"
+          if [ "${state}" = pending ]; then
+            other=$(standing "success failure")
+            if [ -n "${other}" ]; then
+              post "$(jq -r .state <<<"${other}")" "$(jq -r '.description // ""' <<<"${other}")" "$(jq -r '.target_url // ""' <<<"${other}")"
+            fi
           fi
 
       # The event payload is read from GITHUB_EVENT_PATH, which the runner
@@ -280,6 +295,7 @@ jobs:
         env:
           DIR: ${{ inputs.dir }}
           BASE_BRANCH: ${{ steps.pr.outputs.base-branch }}
+          VERDICT: ${{ steps.verdict.outputs.state }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -288,6 +304,10 @@ jobs:
             --surfaces "${RUNNER_TEMP}/lydite-clearance-no-comparison.json" \
             --status-out "${RUNNER_TEMP}/lydite-status.json"
           if [ -f "${RUNNER_TEMP}/lydite-status.json" ]; then
+            if [ "${VERDICT}" = failure ]; then
+              echo "::error::the isolation gate failed in this run, so no clearance is recorded"
+              exit 1
+            fi
             echo "rendered=true" >> "${GITHUB_OUTPUT}"
           fi
 

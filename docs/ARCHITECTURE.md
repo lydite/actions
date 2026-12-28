@@ -10,8 +10,7 @@ This repository is how `lydite` runs in GitHub Actions. Each composite action wr
 and the reusable workflows join the actions into the jobs a consumer calls. What a check means, and what
 a comment says, is decided in the `lydite` binary; this repository decides which job runs a command, with
 which token, and how reports travel between jobs. The one exception is a fork's verdict:
-`lydite-clearance.yml` posts a pass as a referral, because a fork's change always takes a maintainer, and
-writes the reply to a failed gate.
+`lydite-clearance.yml` posts a pass as a referral, because a fork's change always takes a maintainer.
 
 It is a repository apart from `lydite/lydite` because GitHub checks out the whole repository behind a
 `uses:` on every consumer job, and because the version a consumer pins here is that of the actions'

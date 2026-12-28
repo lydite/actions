@@ -105,14 +105,14 @@ clearance run decides the referral for that commit, posts it and clears it.
 - **A fork's pull request always needs a clearance** from someone with write access, even when an
   exemption covers it. Where `lydite/referral` is a required status, the pull request waits until then.
 - **A change that fails the isolation gate cannot be cleared.** One that edits `.lydite/exemptions.yml`
-  together with other files has to be split and pushed as a new commit. The clearance run says so on the
-  pull request.
+  together with other files has to be split and pushed as a new commit.
 - **The referral is computed from the diff alone**, against the pull request's base. The fork's code is
   read and never run.
 - **A clearance says nothing about the fork's own checks.** The fork controls the workflow and the code
   they run, so read both before you clear.
 - **The status belongs to the commit, not to the pull request.** A clearance counts in every pull request
-  the commit is open in, whatever its base, and so does the first verdict decided for it.
+  the commit is open in, whatever its base. So does an isolation gate that fails in one of them, unless
+  the commit is also open from this repository, whose own run decides it.
 
 ## Recording the baseline, after the merge
 

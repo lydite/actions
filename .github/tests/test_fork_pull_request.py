@@ -66,6 +66,7 @@ class Case(unittest.TestCase):
                 "PATH": f"{self.bin}:{os.environ['PATH']}",
                 "RUNNER_TEMP": str(self.temp),
                 "GITHUB_OUTPUT": str(self.output),
+                "GITHUB_EVENT_PATH": str(self.tmp / "event.json"),
                 "GITHUB_STEP_SUMMARY": str(self.summary),
                 **dict.fromkeys(step.get("env", {}), ""),
                 **env,
@@ -324,7 +325,7 @@ class ForkClearance(Case):
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", "a commit")
 
-    def fork(self, permission="write", unrelated=False):
+    def fork(self, permission="write", unrelated=False, open_from="mallory/app"):
         """Runs the fork step on a fork that branched before main moved on."""
         self.output.write_text("")
         repo = tempfile.TemporaryDirectory(dir=self.tmp)
@@ -344,7 +345,11 @@ class ForkClearance(Case):
         (self.tmp / "pull.json").write_text(json.dumps({"number": 7, "title": "feat!: $(id)", "head": {"sha": "f" * 40}}))
         answer = f"echo {permission}" if isinstance(permission, str) else (
             f'echo "gh: the answer (HTTP {permission})" >&2; exit 1')
-        self.stub("gh", f'case "$2" in */pulls/7) cat "{self.tmp}/pull.json" ;; *) {answer} ;; esac')
+        (self.tmp / "open.json").write_text(json.dumps([{"head": {"sha": self.git("rev-parse", "HEAD"), "repo": repo},
+                                                         "base": {"repo": {"full_name": "acme/app"}}}
+                                                        for repo in (None, {"full_name": open_from})]))
+        self.stub("gh", f'case "$*" in */pulls/7*) cat "{self.tmp}/pull.json" ;; '
+                        f'*--paginate*state=open*) jq -r "${{@: -1}}" "{self.tmp}/open.json" ;; *) {answer} ;; esac')
         return self.run_step(by_id(self.steps, "fork"), REPO="acme/app", NUMBER="7", LOGIN="alice", BASE_BRANCH="main")
 
     def test_the_base_is_the_merge_base_with_the_pull_requests_branch(self):
@@ -364,6 +369,10 @@ class ForkClearance(Case):
                 self.assertEqual(self.fork(permission).returncode, 0)
                 self.assertEqual(self.outputs(), {})
 
+    def test_a_commit_open_from_this_repository_is_left_to_its_own_run(self):
+        self.assertEqual(self.fork(open_from="acme/app").returncode, 0)
+        self.assertEqual(self.outputs(), {})
+
     def test_a_permission_that_cannot_be_read_stops_the_job(self):
         self.assertNotEqual(self.fork(502).returncode, 0)
         self.assertEqual(self.outputs(), {})
@@ -374,24 +383,28 @@ class ForkClearance(Case):
 
     URL = "https://github.com/acme/app/actions/runs/2"
 
-    def post(self, state, standing=""):
-        """Runs the verdict step on a commit whose referral is `standing`, and returns what it posted."""
+    def post(self, state, *standing, meanwhile=()):
+        """Runs the verdict step on a commit whose referrals are `standing`, newest first, and returns the
+        states it posted. `meanwhile` is what the history holds once the step has posted."""
         self.calls.write_text("")
         status = self.temp / "status.json"
         status.write_text(json.dumps({"sha": HEAD, "state": state, "context": "lydite/referral",
                                       "description": "the verdict", "target_url": self.URL}))
-        statuses = [{"context": "ci", "state": "failure"}]
-        if standing:
-            statuses.append({"context": "lydite/referral", "state": standing})
-        # The referral is on the second page, which `gh` reads only when told to.
-        (self.tmp / "first.json").write_text(json.dumps({"statuses": statuses[:1]}))
-        (self.tmp / "second.json").write_text(json.dumps({"statuses": statuses[1:]}))
-        self.stub("gh", f'cd "{self.tmp}"; [ "$2" != -X ] || exit 0; pages=first.json; '
-                        f'case "$*" in *--paginate*) pages="first.json second.json" ;; esac; jq -r "${{@: -1}}" $pages')
-        done = self.run_step(by_id(self.steps, "verdict"), REPO="acme/app", NUMBER="7", STATUS_FILE=str(status))
-        # A failed step is what keeps `clearance` from running.
-        self.assertEqual(done.returncode, int(state == "failure"), done.stderr)
-        return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
+
+        def referrals(states):
+            return json.dumps([{"context": "lydite/referral", "state": state, "description": f"{state} by another run",
+                                "target_url": "https://example.com/other"} for state in states])
+        # The referrals are on the second page, which `gh` reads only when told to.
+        (self.tmp / "first.json").write_text(json.dumps([{"context": "ci", "state": "failure"}]))
+        (self.tmp / "second.json").write_text(referrals(standing))
+        (self.tmp / "meanwhile.json").write_text(referrals(["pending", *meanwhile]))
+        self.stub("gh", f'cd "{self.tmp}"; if [ "$2" = -X ]; then cp meanwhile.json second.json; exit 0; fi; '
+                        'cat first.json; case "$*" in *--paginate*) cat second.json ;; esac')
+        done = self.run_step(by_id(self.steps, "verdict"), REPO="acme/app", STATUS_FILE=str(status))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.outputs()["state"], state)
+        self.posted = [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
+        return [line.split(" -f state=")[1].split()[0] for line in self.posted]
 
     def test_a_verdict_is_posted_and_never_as_a_pass(self):
         held = "an exemption covers it, but a change from a fork needs a maintainer - comment /lydite clear"
@@ -399,23 +412,37 @@ class ForkClearance(Case):
         for state, posted, description in (("success", "pending", held), ("pending", "pending", "the verdict"),
                                            ("failure", "failure", "the verdict")):
             with self.subTest(state=state):
-                self.assertEqual(self.post(state)[0], (
+                self.assertEqual(self.post(state), [posted])
+                self.assertEqual(self.posted, [
                     f"gh api -X POST repos/acme/app/statuses/{HEAD} -f state={posted} -f context=lydite/referral "
-                    f"-f description={description} -f target_url={self.URL} --silent"))
+                    f"-f description={description} -f target_url={self.URL} --silent"])
 
-    def test_a_standing_verdict_is_left_alone(self):
+    def test_a_referral_replaces_no_verdict(self):
         for standing in ("success", "failure", "pending"):
-            for state in ("success", "pending", "failure"):
+            for state in ("success", "pending"):
                 with self.subTest(standing=standing, state=state):
-                    self.assertNotIn("/statuses/", " ".join(self.post(state, standing)))
+                    self.assertEqual(self.post(state, standing), [])
 
-    def test_a_failed_gate_is_answered_on_the_pull_request_whatever_stands(self):
-        for standing in ("", "success", "failure", "pending"):
+    def test_a_failed_gate_replaces_any_other_verdict(self):
+        for standing in ("success", "pending"):
             with self.subTest(standing=standing):
-                self.assertEqual(self.post("failure", standing)[-1], (
-                    f"gh api -X POST repos/acme/app/issues/7/comments -f body=Nothing was cleared at {HEAD}: "
-                    "the verdict. This takes a new commit. --silent"))
-        self.assertNotIn("/comments", " ".join(self.post("pending")))
+                self.assertEqual(self.post("failure", standing), ["failure"])
+        self.assertEqual(self.post("failure", "failure"), [])
+
+    def test_a_verdict_another_run_posted_meanwhile_is_put_back(self):
+        for meanwhile, kept in ((["success"], "success"), (["failure"], "failure"), (["success", "failure"], "failure")):
+            with self.subTest(meanwhile=meanwhile):
+                self.assertEqual(self.post("pending", meanwhile=meanwhile), ["pending", kept])
+                self.assertIn(f"-f description={kept} by another run -f target_url=https://example.com/other", self.posted[1])
+
+    def test_a_run_whose_gate_failed_records_no_clearance(self):
+        """Another run can replace the failure before `lydite` reads it."""
+        self.stub("lydite", 'touch "$RUNNER_TEMP/lydite-status.json"')
+        for verdict, recorded in (("failure", False), ("pending", True), ("success", True), ("", True)):
+            with self.subTest(verdict=verdict):
+                self.output.write_text("")
+                done = self.run_step(by_id(self.steps, "clearance"), DIR=".", BASE_BRANCH="main", VERDICT=verdict)
+                self.assertEqual((done.returncode == 0, self.outputs()), (recorded, {"rendered": "true"} if recorded else {}))
 
     def test_the_verdict_is_decided_before_the_comment_is_answered(self):
         names = [step.get("id") or step.get("uses", "").split("@")[0] for step in self.steps]
