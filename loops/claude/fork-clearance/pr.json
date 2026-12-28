@@ -1,4 +1,13 @@
 {
+  "acceptances": [
+    {
+      "fingerprint": "fd92a70c6d5f",
+      "head": "2392598762bf948eb67a5b09510565ec04ba9242",
+      "pass": 3,
+      "step": "pass",
+      "time": "2026-12-28T08:03:27Z"
+    }
+  ],
   "answers": [
     {
       "applied": "2026-12-28T07:57:50Z",
