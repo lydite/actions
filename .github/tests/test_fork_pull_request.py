@@ -358,10 +358,14 @@ class ForkClearance(Case):
         self.assertIn("gh api repos/acme/app/collaborators/alice/permission ", self.calls.read_text())
 
     def test_a_comment_without_write_access_decides_nothing(self):
-        for permission in ("read", "none", ""):
+        for permission in ("read", "none"):
             with self.subTest(permission=permission):
                 self.assertEqual(self.fork(permission).returncode, 0)
                 self.assertEqual(self.outputs(), {})
+
+    def test_a_permission_that_cannot_be_read_stops_the_job(self):
+        self.assertNotEqual(self.fork("").returncode, 0)
+        self.assertEqual(self.outputs(), {})
 
     def test_histories_with_no_merge_base_fail_the_step(self):
         self.assertNotEqual(self.fork(unrelated=True).returncode, 0)
@@ -369,7 +373,7 @@ class ForkClearance(Case):
 
     URL = "https://github.com/acme/app/actions/runs/2"
 
-    def post(self, state, standing="", code=0):
+    def post(self, state, standing=""):
         """Runs the verdict step on a commit whose referral is `standing`, and returns what it posted."""
         self.calls.write_text("")
         status = self.temp / "status.json"
@@ -378,10 +382,14 @@ class ForkClearance(Case):
         statuses = [{"context": "ci", "state": "failure"}]
         if standing:
             statuses.append({"context": "lydite/referral", "state": standing})
-        (self.tmp / "combined.json").write_text(json.dumps({"statuses": statuses}))
-        self.stub("gh", f'[ "$2" = -X ] || jq -r "${{@: -1}}" "{self.tmp}/combined.json"')
-        done = self.run_step(by_id(self.steps, "verdict"), REPO="acme/app", STATUS_FILE=str(status))
-        self.assertEqual(done.returncode, code, done.stderr)
+        # The referral is on the second page, which `gh` reads only when told to.
+        (self.tmp / "first.json").write_text(json.dumps({"statuses": statuses[:1]}))
+        (self.tmp / "second.json").write_text(json.dumps({"statuses": statuses[1:]}))
+        self.stub("gh", f'cd "{self.tmp}"; [ "$2" != -X ] || exit 0; pages=first.json; '
+                        f'case "$*" in *--paginate*) pages="first.json second.json" ;; esac; jq -r "${{@: -1}}" $pages')
+        done = self.run_step(by_id(self.steps, "verdict"), REPO="acme/app", NUMBER="7", STATUS_FILE=str(status))
+        # A failed step is what keeps `clearance` from running.
+        self.assertEqual(done.returncode, int(state == "failure"), done.stderr)
         return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
 
     def test_a_verdict_is_posted_and_never_as_a_pass(self):
@@ -390,17 +398,23 @@ class ForkClearance(Case):
         for state, posted, description in (("success", "pending", held), ("pending", "pending", "the verdict"),
                                            ("failure", "failure", "the verdict")):
             with self.subTest(state=state):
-                self.assertEqual(self.post(state), [
+                self.assertEqual(self.post(state)[0], (
                     f"gh api -X POST repos/acme/app/statuses/{HEAD} -f state={posted} -f context=lydite/referral "
-                    f"-f description={description} -f target_url={self.URL} --silent"])
+                    f"-f description={description} -f target_url={self.URL} --silent"))
 
     def test_a_standing_verdict_is_left_alone(self):
         for standing in ("success", "failure", "pending"):
             for state in ("success", "pending", "failure"):
                 with self.subTest(standing=standing, state=state):
-                    # Failing the step is what keeps `clearance` from running.
-                    gate = (state, standing) == ("failure", "pending")
-                    self.assertEqual(self.post(state, standing, code=int(gate)), [])
+                    self.assertNotIn("/statuses/", " ".join(self.post(state, standing)))
+
+    def test_a_failed_gate_is_answered_on_the_pull_request_whatever_stands(self):
+        for standing in ("", "success", "failure", "pending"):
+            with self.subTest(standing=standing):
+                self.assertEqual(self.post("failure", standing)[-1], (
+                    f"gh api -X POST repos/acme/app/issues/7/comments -f body=Nothing was cleared at {HEAD}: "
+                    "the verdict. This takes a new commit. --silent"))
+        self.assertNotIn("/comments", " ".join(self.post("pending")))
 
     def test_the_verdict_is_decided_before_the_comment_is_answered(self):
         names = [step.get("id") or step.get("uses", "").split("@")[0] for step in self.steps]

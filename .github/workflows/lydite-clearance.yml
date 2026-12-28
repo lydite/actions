@@ -179,7 +179,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          permission=$(gh api "repos/${REPO}/collaborators/${LOGIN}/permission" --jq .permission || true)
+          permission=$(gh api "repos/${REPO}/collaborators/${LOGIN}/permission" --jq .permission)
           case "${permission}" in
             admin|maintain|write) ;;
             *) exit 0 ;;
@@ -206,14 +206,17 @@ jobs:
       # A verdict that stands is left alone. The commit's status is shared by every
       # pull request it is open in, so replacing one would change the answer for a
       # pull request nobody commented on, and a newer referral would refuse the plain
-      # `/lydite clear` that answers it. A referral decided against another base must
-      # not be cleared past a gate that fails against this one, so then the job stops.
+      # `/lydite clear` that answers it.
+      #
+      # A gate that fails here is the answer to the comment, whatever stands: the job
+      # says so and stops, and nothing after it can clear the commit.
       - id: verdict
         if: steps.fork.outputs.base != ''
         shell: bash
         env:
           STATUS_FILE: ${{ runner.temp }}/lydite-fork-status.json
           REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -226,20 +229,22 @@ jobs:
           fi
           standing=$(gh api --paginate "repos/${REPO}/commits/${sha}/status?per_page=100" \
             --jq '.statuses[] | select(.context == "lydite/referral") | .state')
-          if [ "${state} ${standing}" = "failure pending" ]; then
-            echo "::error::nothing was cleared: this change fails the isolation gate against this pull request's base, so split it and push a new commit"
+          if [ -z "${standing}" ]; then
+            gh api -X POST "repos/${REPO}/statuses/${sha}" \
+              -f "state=${state}" \
+              -f context=lydite/referral \
+              -f "description=${description}" \
+              -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
+              --silent
+            echo "posted ${state} to ${sha}"
+          fi
+          if [ "${state}" = failure ]; then
+            gh api -X POST "repos/${REPO}/issues/${NUMBER}/comments" \
+              -f "body=Nothing was cleared at ${sha}: ${description}. This takes a new commit." \
+              --silent
+            echo "::error::${description}"
             exit 1
           fi
-          if [ -n "${standing}" ]; then
-            exit 0
-          fi
-          gh api -X POST "repos/${REPO}/statuses/${sha}" \
-            -f "state=${state}" \
-            -f context=lydite/referral \
-            -f "description=${description}" \
-            -f "target_url=$(jq -r '.target_url // ""' "${STATUS_FILE}")" \
-            --silent
-          echo "posted ${state} to ${sha}"
 
       # The event payload is read from GITHUB_EVENT_PATH, which the runner
       # sets for every job — not a ${{ }} expression, so this is not the
