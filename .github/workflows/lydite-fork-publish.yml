@@ -1,0 +1,27 @@
+# Publishes nothing. `lydite-clearance.yml` decides a fork's referral when a
+# maintainer comments, so a workflow that calls this one can be deleted. The file
+# is here because a call to a missing workflow fails at startup.
+name: lydite fork publish
+
+on:
+  workflow_call:
+    inputs:
+      dir:
+        description: not used
+        type: string
+        required: false
+      lydite-version:
+        description: not used
+        type: string
+        required: false
+
+jobs:
+  notice:
+    name: fork publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - run: >-
+          echo "::notice::this workflow publishes nothing, so delete the one that calls it:
+          a maintainer's /lydite clear <full sha> decides a fork's pull request"

@@ -91,8 +91,8 @@ read as a repository whose mutants all died — see lydite/lydite#171 for what t
 GitHub gives a `pull_request` run from a fork a read-only token and no OIDC token, whatever
 `permissions:` ask for. So on a fork `lydite.yml` runs every check and posts nothing: the comment goes
 to the job summary, and `lydite/referral` stays absent until a maintainer clears the pull request. That
-takes the workflow that calls `lydite-clearance.yml`, and nothing else. `v1` has no
-`lydite-fork-publish.yml`, so delete a workflow that calls it: every run of it fails at startup.
+takes the workflow that calls `lydite-clearance.yml`, and nothing else.
+`lydite-fork-publish.yml` publishes nothing, so delete a workflow that calls it.
 
 Read the change, then comment `/lydite clear <sha>` with the full sha of the commit you read. The
 clearance run decides the referral for that commit, posts it and clears it.
