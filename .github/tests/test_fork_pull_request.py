@@ -262,6 +262,12 @@ class Publish(Case):
         self.assertNotIn("-X ", calls)
 
 
+class Referral(Case):
+    def test_a_run_without_a_pull_request_decides_no_referral(self):
+        condition = job(".github/workflows/lydite.yml", "referral")["if"]
+        self.assertEqual(condition, "${{ !cancelled() && github.event.pull_request }}")
+
+
 class ForkRun(Case):
     """`lydite.yml` on a fork's pull request, whose token cannot write."""
 

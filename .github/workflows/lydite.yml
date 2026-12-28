@@ -149,10 +149,11 @@ jobs:
     # Whatever that job did, because one that failed still owes the pull
     # request a verdict: without evidence the change is referred.
     #
-    # Not on a merge-queue entry. `review` decides from a pull request's diff
-    # and publishes against that pull request; a `merge_group` run has neither,
-    # so it answers with the queue job below instead.
-    if: ${{ !cancelled() && github.event_name != 'merge_group' }}
+    # Only for a run that names a pull request. `review` publishes against that
+    # pull request and fails without one, which on a push to the default branch
+    # is a failed run with nothing wrong. A merge-queue entry names none either,
+    # and is answered by the queue job below.
+    if: ${{ !cancelled() && github.event.pull_request }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
