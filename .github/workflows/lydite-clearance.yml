@@ -206,7 +206,8 @@ jobs:
       # A verdict that stands is left alone. The commit's status is shared by every
       # pull request it is open in, so replacing one would change the answer for a
       # pull request nobody commented on, and a newer referral would refuse the plain
-      # `/lydite clear` that answers it.
+      # `/lydite clear` that answers it. A referral decided against another base must
+      # not be cleared past a gate that fails against this one, so then the job stops.
       - id: verdict
         if: steps.fork.outputs.base != ''
         shell: bash
@@ -223,8 +224,12 @@ jobs:
             state=pending
             description="an exemption covers it, but a change from a fork needs a maintainer - comment /lydite clear"
           fi
-          standing=$(gh api "repos/${REPO}/commits/${sha}/status?per_page=100" \
+          standing=$(gh api --paginate "repos/${REPO}/commits/${sha}/status?per_page=100" \
             --jq '.statuses[] | select(.context == "lydite/referral") | .state')
+          if [ "${state} ${standing}" = "failure pending" ]; then
+            echo "::error::nothing was cleared: this change fails the isolation gate against this pull request's base, so split it and push a new commit"
+            exit 1
+          fi
           if [ -n "${standing}" ]; then
             exit 0
           fi

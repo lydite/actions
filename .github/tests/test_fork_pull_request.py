@@ -369,7 +369,7 @@ class ForkClearance(Case):
 
     URL = "https://github.com/acme/app/actions/runs/2"
 
-    def post(self, state, standing=""):
+    def post(self, state, standing="", code=0):
         """Runs the verdict step on a commit whose referral is `standing`, and returns what it posted."""
         self.calls.write_text("")
         status = self.temp / "status.json"
@@ -379,9 +379,9 @@ class ForkClearance(Case):
         if standing:
             statuses.append({"context": "lydite/referral", "state": standing})
         (self.tmp / "combined.json").write_text(json.dumps({"statuses": statuses}))
-        self.stub("gh", f'[ "$2" = -X ] || jq -r "$4" "{self.tmp}/combined.json"')
+        self.stub("gh", f'[ "$2" = -X ] || jq -r "${{@: -1}}" "{self.tmp}/combined.json"')
         done = self.run_step(by_id(self.steps, "verdict"), REPO="acme/app", STATUS_FILE=str(status))
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, code, done.stderr)
         return [line for line in self.calls.read_text().splitlines() if "-X POST" in line]
 
     def test_a_verdict_is_posted_and_never_as_a_pass(self):
@@ -398,7 +398,9 @@ class ForkClearance(Case):
         for standing in ("success", "failure", "pending"):
             for state in ("success", "pending", "failure"):
                 with self.subTest(standing=standing, state=state):
-                    self.assertEqual(self.post(state, standing), [])
+                    # Failing the step is what keeps `clearance` from running.
+                    gate = (state, standing) == ("failure", "pending")
+                    self.assertEqual(self.post(state, standing, code=int(gate)), [])
 
     def test_the_verdict_is_decided_before_the_comment_is_answered(self):
         names = [step.get("id") or step.get("uses", "").split("@")[0] for step in self.steps]
