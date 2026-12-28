@@ -394,12 +394,11 @@ class ForkClearance(Case):
                     f"gh api -X POST repos/acme/app/statuses/{HEAD} -f state={posted} -f context=lydite/referral "
                     f"-f description={description} -f target_url={self.URL} --silent"])
 
-    def test_a_standing_verdict_is_replaced_only_by_a_failed_gate_on_a_referral(self):
+    def test_a_standing_verdict_is_left_alone(self):
         for standing in ("success", "failure", "pending"):
             for state in ("success", "pending", "failure"):
                 with self.subTest(standing=standing, state=state):
-                    replaced = (standing, state) == ("pending", "failure")
-                    self.assertEqual(len(self.post(state, standing)), int(replaced))
+                    self.assertEqual(self.post(state, standing), [])
 
     def test_the_verdict_is_decided_before_the_comment_is_answered(self):
         names = [step.get("id") or step.get("uses", "").split("@")[0] for step in self.steps]

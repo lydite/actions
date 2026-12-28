@@ -100,8 +100,8 @@ clearance run decides the referral for that commit, posts it and clears it.
 - **Name the commit in full.** The fork can push while you read, and can make another commit that starts
   with the same few characters.
 - **A plain `/lydite clear` acts on the newest commit.** The first one posts the referral and answers with
-  the commit; the next one clears it, as does one that follows any other `/lydite` comment. Check that the
-  commit in the answer is the one you read.
+  the commit; the next one clears it, as does one that follows any other `/lydite` comment by someone with
+  write access. Check that the commit in the answer is the one you read.
 - **A fork's pull request always needs a clearance** from someone with write access, even when an
   exemption covers it. Where `lydite/referral` is a required status, the pull request waits until then.
 - **A change that fails the isolation gate cannot be cleared.** One that edits `.lydite/exemptions.yml`
@@ -111,8 +111,7 @@ clearance run decides the referral for that commit, posts it and clears it.
 - **A clearance says nothing about the fork's own checks.** The fork controls the workflow and the code
   they run, so read both before you clear.
 - **The status belongs to the commit, not to the pull request.** A clearance counts in every pull request
-  the commit is open in, whatever its base, and an isolation gate that fails for one of them fails the
-  commit in all of them until a new commit, one opened from this repository included.
+  the commit is open in, whatever its base, and so does the first verdict decided for it.
 
 ## Recording the baseline, after the merge
 
