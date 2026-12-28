@@ -113,6 +113,8 @@ clearance run decides the referral for that commit, posts it and clears it.
 - **The status belongs to the commit, not to the pull request.** A clearance counts in every pull request
   the commit is open in, whatever its base. So does an isolation gate that fails in one of them, unless
   the commit is also open from this repository, whose own run decides it.
+- **Nothing runs when a fork's pull request changes its base.** A clearance stands, so comment
+  `/lydite explain` after a change of base to decide the commit again.
 
 ## Recording the baseline, after the merge
 
