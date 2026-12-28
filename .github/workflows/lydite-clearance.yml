@@ -179,7 +179,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          permission=$(gh api "repos/${REPO}/collaborators/${LOGIN}/permission" --jq .permission)
+          # A 404 is a commenter with no access, whom `clearance` answers. Any other
+          # error is no answer, and going on would clear without the verdict.
+          if ! permission=$(gh api "repos/${REPO}/collaborators/${LOGIN}/permission" --jq .permission \
+            2> "${RUNNER_TEMP}/permission.err"); then
+            cat "${RUNNER_TEMP}/permission.err" >&2
+            grep -q 'HTTP 404' "${RUNNER_TEMP}/permission.err"
+            exit 0
+          fi
           case "${permission}" in
             admin|maintain|write) ;;
             *) exit 0 ;;

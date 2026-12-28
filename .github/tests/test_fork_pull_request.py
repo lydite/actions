@@ -342,7 +342,8 @@ class ForkClearance(Case):
         self.commit({"a.txt": "a", "fork.txt": "the fork's"})
         (self.temp / "lydite-fork-event.json").unlink(missing_ok=True)
         (self.tmp / "pull.json").write_text(json.dumps({"number": 7, "title": "feat!: $(id)", "head": {"sha": "f" * 40}}))
-        answer = f"echo {permission}" if permission else 'echo "404" >&2; exit 1'
+        answer = f"echo {permission}" if isinstance(permission, str) else (
+            f'echo "gh: the answer (HTTP {permission})" >&2; exit 1')
         self.stub("gh", f'case "$2" in */pulls/7) cat "{self.tmp}/pull.json" ;; *) {answer} ;; esac')
         return self.run_step(by_id(self.steps, "fork"), REPO="acme/app", NUMBER="7", LOGIN="alice", BASE_BRANCH="main")
 
@@ -358,13 +359,13 @@ class ForkClearance(Case):
         self.assertIn("gh api repos/acme/app/collaborators/alice/permission ", self.calls.read_text())
 
     def test_a_comment_without_write_access_decides_nothing(self):
-        for permission in ("read", "none"):
+        for permission in ("read", "none", 404):
             with self.subTest(permission=permission):
                 self.assertEqual(self.fork(permission).returncode, 0)
                 self.assertEqual(self.outputs(), {})
 
     def test_a_permission_that_cannot_be_read_stops_the_job(self):
-        self.assertNotEqual(self.fork("").returncode, 0)
+        self.assertNotEqual(self.fork(502).returncode, 0)
         self.assertEqual(self.outputs(), {})
 
     def test_histories_with_no_merge_base_fail_the_step(self):
