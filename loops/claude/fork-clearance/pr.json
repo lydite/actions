@@ -4118,6 +4118,13 @@
           "273649fe9139: evidence '.agentic-toolkit/memory/candidates/20261228-pull-request-target-is-blocked-by-default.md:1-12' is outside .agentic-toolkit/memory/candidates/20261228-pull-request-target-is-blocked-by-default.md's 10 lines at HEAD"
         ],
         "head": "0a9c626e5e49c4a437f18b1ba2280973325966cb"
+      },
+      {
+        "at": "2026-12-28T07:29:25Z",
+        "errors": [
+          "273649fe9139: evidence '.agentic-toolkit/memory/candidates/20261228-pull-request-target-is-blocked-by-default.md:1-12' is outside .agentic-toolkit/memory/candidates/20261228-pull-request-target-is-blocked-by-default.md's 10 lines at HEAD"
+        ],
+        "head": "0a9c626e5e49c4a437f18b1ba2280973325966cb"
       }
     ]
   },
