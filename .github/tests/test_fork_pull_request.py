@@ -143,26 +143,20 @@ class Review(Case):
 
 class ReferralPublish(Case):
     DOCUMENT = 'echo "{}" > "${RUNNER_TEMP}/lydite-status.json"; '
-    git = '[ "$*" = "merge-base HEAD origin/release" ] && echo abc123'
 
     def steps(self):
         return job(".github/workflows/lydite-referral-publish.yml", "referral-publish")["steps"]
 
     def render(self, body):
         self.stub("lydite", body)
-        self.stub("git", self.git)
         step = next(s for s in self.steps() if s.get("name") == "render the referral verdict")
-        self.assertEqual(step["env"]["BASE_BRANCH"], "${{ github.base_ref }}")
-        return self.run_step(step, DIR=".", BASE_BRANCH="release")
+        return self.run_step(step, DIR=".")
 
-    def test_the_change_is_measured_against_the_branch_it_merges_into(self):
+    def test_the_change_is_measured_against_the_base_of_the_merge_checked_out(self):
+        checkout = next(s for s in self.steps() if "checkout@" in s.get("uses", ""))
+        self.assertNotIn("ref", checkout["with"])
         self.assertEqual(self.render(self.DOCUMENT).returncode, 0)
-        self.assertIn("--base abc123", self.calls.read_text())
-
-    def test_a_base_that_cannot_be_resolved_fails_the_job_before_a_verdict(self):
-        self.git = "exit 1"
-        self.assertNotEqual(self.render(self.DOCUMENT).returncode, 0)
-        self.assertNotIn("lydite review", self.calls.read_text())
+        self.assertIn("--base HEAD^1 ", self.calls.read_text())
 
     def test_a_verdict_does_not_fail_the_job(self):
         for code in (0, 1, 2, 4):

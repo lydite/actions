@@ -195,14 +195,13 @@ jobs:
         shell: bash
         env:
           DIR: ${{ inputs.dir }}
-          BASE_BRANCH: ${{ github.base_ref }}
         run: |
           set -euo pipefail
           verdict=0
-          # Resolved here because `review` would fetch the base branch, and this
-          # checkout holds no credential to fetch with.
-          base="$(git merge-base HEAD "origin/${BASE_BRANCH}")"
-          args=(review --dir "${DIR}" --base "${base}" \
+          # The checkout is the merge GitHub made of the pull request, so its first
+          # parent is the base. Left to find the base, `review` would take the
+          # default branch and fetch it, which this checkout has no credential for.
+          args=(review --dir "${DIR}" --base "HEAD^1" \
             --publish --status-out "${RUNNER_TEMP}/lydite-status.json")
           surfaces="${RUNNER_TEMP}/referral-surfaces/referral-surfaces.json"
           if [ -f "${surfaces}" ]; then
