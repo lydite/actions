@@ -150,7 +150,12 @@ class ReferralPublish(Case):
     def render(self, body):
         self.stub("lydite", body)
         step = next(s for s in self.steps() if s.get("name") == "render the referral verdict")
-        return self.run_step(step, DIR=".")
+        self.assertEqual(step["env"]["BASE_BRANCH"], "${{ github.base_ref }}")
+        return self.run_step(step, DIR=".", BASE_BRANCH="release")
+
+    def test_the_change_is_measured_against_the_branch_it_merges_into(self):
+        self.assertEqual(self.render(self.DOCUMENT).returncode, 0)
+        self.assertIn("--base-branch release", self.calls.read_text())
 
     def test_a_verdict_does_not_fail_the_job(self):
         for code in (0, 1, 2, 4):
