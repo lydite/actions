@@ -267,14 +267,15 @@ class Publish(Case):
         self.assertNotIn("-X ", calls)
 
 
-def runs(path, name, event, head=None):
+def runs(path, name, event, head):
     """Whether the job's `if` holds for an event, whose pull request has its head in `head`."""
-    context = {"github.event_name": event, "github.repository": "o/r"}
-    if head:
-        context["github.event.pull_request"] = True
-        context["github.event.pull_request.head.repo.full_name"] = head
+    context = {
+        "github.event_name": event,
+        "github.repository": "o/r",
+        "github.event.pull_request.head.repo.full_name": head,
+    }
     condition = job(path, name)["if"].removeprefix("${{").removesuffix("}}").strip()
-    condition = re.sub(r"github\.[\w.]+", lambda m: repr(context.get(m[0])), condition)
+    condition = re.sub(r"github\.[\w.]+", lambda m: repr(context[m[0]]), condition)
     condition = re.sub(r"!(?!=)", " not ", condition.replace("cancelled()", "False"))
     return bool(eval(condition.replace("&&", " and ").replace("||", " or ")))
 
@@ -283,33 +284,23 @@ class Referral(Case):
     LYDITE = ".github/workflows/lydite.yml"
     PUBLISH = ".github/workflows/lydite-referral-publish.yml"
 
-    def test_a_referral_and_its_evidence_run_only_for_a_pull_request_the_checkout_holds(self):
-        for name in ("evidence", "referral"):
-            for event, head, expected in (
-                ("pull_request", "o/r", True),
-                ("pull_request", "fork/r", True),
-                ("pull_request_review", "o/r", True),
-                ("pull_request_target", "fork/r", False),
-                ("push", None, False),
-                ("workflow_dispatch", None, False),
-                ("merge_group", None, False),
-            ):
-                with self.subTest(name, event=event, head=head):
-                    self.assertEqual(runs(self.LYDITE, name, event, head), expected)
+    def test_only_a_pull_request_run_decides_a_referral(self):
+        others = ("pull_request_target", "pull_request_review", "push", "workflow_dispatch", "merge_group")
+        for path, name in ((self.LYDITE, "evidence"), (self.LYDITE, "referral"), (self.PUBLISH, "referral-publish")):
+            with self.subTest(name):
+                self.assertTrue(runs(path, name, "pull_request", "o/r"))
+                for event in others:
+                    self.assertFalse(runs(path, name, event, "o/r"), event)
+
+    def test_a_fork_is_decided_only_where_the_verdict_can_be_rendered_unposted(self):
+        self.assertTrue(runs(self.LYDITE, "referral", "pull_request", "fork/r"))
+        self.assertFalse(runs(self.PUBLISH, "referral-publish", "pull_request", "fork/r"))
 
     def test_a_referral_does_not_wait_for_its_evidence_to_succeed(self):
         self.assertIn("!cancelled()", job(self.LYDITE, "referral")["if"])
 
-    def test_the_split_referral_skips_a_push_and_fails_visibly_on_a_queue_entry(self):
-        for event, head, expected in (
-            ("pull_request", "o/r", True),
-            ("pull_request", "fork/r", False),
-            ("pull_request_target", "o/r", False),
-            ("push", None, False),
-            ("merge_group", None, True),
-        ):
-            with self.subTest(event=event, head=head):
-                self.assertEqual(runs(self.PUBLISH, "referral-publish", event, head), expected)
+    def test_a_run_for_another_event_does_not_cancel_the_one_that_decides(self):
+        self.assertIn("${{ github.event_name }}", load(self.LYDITE)["concurrency"]["group"])
 
 
 class ForkRun(Case):

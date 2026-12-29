@@ -40,6 +40,11 @@
 #         statuses: write
 #         id-token: write
 #
+# It decides on `pull_request` alone and is skipped on any other event. So a
+# repository with a merge queue runs `lydite clearance queue` in a job of its own
+# on `merge_group`, as `lydite.yml` does: without it a queue entry gets no
+# `lydite/referral`, and waits for it where the status is required.
+#
 # Both artifacts are taken by ID and never by name. A job of the run that
 # executes the change's own code can upload an artifact under any name, and it
 # would be read as evidence. Without an ID the input is not read: a version bump
@@ -109,13 +114,8 @@ jobs:
   referral-publish:
     name: referral publish
     # A fork's run can neither write a status nor mint an OIDC token, so
-    # `lydite-clearance.yml` decides and posts the verdict for one. A push
-    # names no pull request to decide, and `pull_request_target` checks out the
-    # base, without the change.
-    #
-    # A merge-queue entry names none either, but it runs and fails: skipped, it
-    # would leave a required status missing with nothing red to explain it.
-    if: ${{ github.event_name == 'merge_group' || (github.event_name != 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    # `lydite-clearance.yml` decides and posts the verdict for one.
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
