@@ -1,0 +1,17 @@
+{
+  "branch": "claude/referral-needs-a-pull-request",
+  "created": "2026-12-29T00:46:23Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "57616c1f2569fc2a9eb5510f67f48af18f1e8884",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-29T00:46:23Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
