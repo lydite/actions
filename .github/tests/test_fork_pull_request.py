@@ -152,6 +152,12 @@ class ReferralPublish(Case):
         step = next(s for s in self.steps() if s.get("name") == "render the referral verdict")
         return self.run_step(step, DIR=".")
 
+    def test_the_change_is_measured_against_the_base_of_the_merge_checked_out(self):
+        checkout = next(s for s in self.steps() if "checkout@" in s.get("uses", ""))
+        self.assertNotIn("ref", checkout["with"])
+        self.assertEqual(self.render(self.DOCUMENT).returncode, 0)
+        self.assertIn("--base HEAD^1 ", self.calls.read_text())
+
     def test_a_verdict_does_not_fail_the_job(self):
         for code in (0, 1, 2, 4):
             with self.subTest(code=code):
@@ -262,6 +268,42 @@ class Publish(Case):
         self.assertNotIn("-X ", calls)
 
 
+def runs(path, name, event, head):
+    """Whether the job's `if` holds for an event, whose pull request has its head in `head`."""
+    context = {
+        "github.event_name": event,
+        "github.repository": "o/r",
+        "github.event.pull_request.head.repo.full_name": head,
+    }
+    condition = job(path, name)["if"].removeprefix("${{").removesuffix("}}").strip()
+    condition = re.sub(r"github\.[\w.]+", lambda m: repr(context[m[0]]), condition)
+    condition = re.sub(r"!(?!=)", " not ", condition.replace("cancelled()", "False"))
+    return bool(eval(condition.replace("&&", " and ").replace("||", " or ")))
+
+
+class Referral(Case):
+    LYDITE = ".github/workflows/lydite.yml"
+    PUBLISH = ".github/workflows/lydite-referral-publish.yml"
+
+    def test_only_a_pull_request_run_decides_a_referral(self):
+        others = ("pull_request_target", "pull_request_review", "push", "workflow_dispatch", "merge_group")
+        for path, name in ((self.LYDITE, "evidence"), (self.LYDITE, "referral"), (self.PUBLISH, "referral-publish")):
+            with self.subTest(name):
+                self.assertTrue(runs(path, name, "pull_request", "o/r"))
+                for event in others:
+                    self.assertFalse(runs(path, name, event, "o/r"), event)
+
+    def test_a_fork_is_decided_only_where_the_verdict_can_be_rendered_unposted(self):
+        self.assertTrue(runs(self.LYDITE, "referral", "pull_request", "fork/r"))
+        self.assertFalse(runs(self.PUBLISH, "referral-publish", "pull_request", "fork/r"))
+
+    def test_a_referral_does_not_wait_for_its_evidence_to_succeed(self):
+        self.assertIn("!cancelled()", job(self.LYDITE, "referral")["if"])
+
+    def test_a_run_for_another_event_does_not_cancel_the_one_that_decides(self):
+        self.assertIn("${{ github.event_name }}", load(self.LYDITE)["concurrency"]["group"])
+
+
 class ForkRun(Case):
     """`lydite.yml` on a fork's pull request, whose token cannot write."""
 
@@ -341,6 +383,7 @@ class ForkClearance(Case):
         else:
             self.git("checkout", "-q", "-b", "topic", "branched")
         self.commit({"a.txt": "a", "fork.txt": "the fork's"})
+        self.git("tag", "origin/main")  # git reads a short `origin/main` as this tag
         (self.temp / "lydite-fork-event.json").unlink(missing_ok=True)
         (self.tmp / "pull.json").write_text(json.dumps({"number": 7, "title": "feat!: $(id)", "head": {"sha": "f" * 40}}))
         answer = f"echo {permission}" if isinstance(permission, str) else (

@@ -201,7 +201,7 @@ jobs:
             echo "::notice::${head} is also open from this repository, whose own run decides it"
             exit 0
           fi
-          base=$(git merge-base HEAD "origin/${BASE_BRANCH}")
+          base=$(git merge-base HEAD "refs/remotes/origin/${BASE_BRANCH}")
           gh api "repos/${REPO}/pulls/${NUMBER}" |
             jq --arg sha "${head}" '{number, pull_request: {number, title, head: {sha: $sha}}}' \
               > "${RUNNER_TEMP}/lydite-fork-event.json"

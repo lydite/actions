@@ -40,6 +40,11 @@
 #         statuses: write
 #         id-token: write
 #
+# It decides on `pull_request` alone and is skipped on any other event. A merge
+# queue entry is answered by `lydite.yml`, called on `merge_group`: the relay takes
+# that verdict from no other workflow, a consumer's own job included. Without it
+# the entry gets no `lydite/referral`, and waits for it where it is required.
+#
 # Both artifacts are taken by ID and never by name. A job of the run that
 # executes the change's own code can upload an artifact under any name, and it
 # would be read as evidence. Without an ID the input is not read: a version bump
@@ -110,7 +115,7 @@ jobs:
     name: referral publish
     # A fork's run can neither write a status nor mint an OIDC token, so
     # `lydite-clearance.yml` decides and posts the verdict for one.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -193,7 +198,10 @@ jobs:
         run: |
           set -euo pipefail
           verdict=0
-          args=(review --dir "${DIR}" \
+          # The checkout is the merge GitHub made of the pull request, so its first
+          # parent is the base. Left to find the base, `review` would take the
+          # default branch and fetch it, which this checkout has no credential for.
+          args=(review --dir "${DIR}" --base "HEAD^1" \
             --publish --status-out "${RUNNER_TEMP}/lydite-status.json")
           surfaces="${RUNNER_TEMP}/referral-surfaces/referral-surfaces.json"
           if [ -f "${surfaces}" ]; then
