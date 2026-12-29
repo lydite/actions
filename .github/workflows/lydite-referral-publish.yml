@@ -40,10 +40,10 @@
 #         statuses: write
 #         id-token: write
 #
-# It decides on `pull_request` alone and is skipped on any other event. So a
-# repository with a merge queue runs `lydite clearance queue` in a job of its own
-# on `merge_group`, as `lydite.yml` does: without it a queue entry gets no
-# `lydite/referral`, and waits for it where the status is required.
+# It decides on `pull_request` alone and is skipped on any other event. A merge
+# queue entry is answered by `lydite.yml`, called on `merge_group`: the relay takes
+# that verdict from no other workflow, a consumer's own job included. Without it
+# the entry gets no `lydite/referral`, and waits for it where it is required.
 #
 # Both artifacts are taken by ID and never by name. A job of the run that
 # executes the change's own code can upload an artifact under any name, and it

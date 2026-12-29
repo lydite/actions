@@ -383,6 +383,7 @@ class ForkClearance(Case):
         else:
             self.git("checkout", "-q", "-b", "topic", "branched")
         self.commit({"a.txt": "a", "fork.txt": "the fork's"})
+        self.git("tag", "origin/main")  # git reads a short `origin/main` as this tag
         (self.temp / "lydite-fork-event.json").unlink(missing_ok=True)
         (self.tmp / "pull.json").write_text(json.dumps({"number": 7, "title": "feat!: $(id)", "head": {"sha": "f" * 40}}))
         answer = f"echo {permission}" if isinstance(permission, str) else (
