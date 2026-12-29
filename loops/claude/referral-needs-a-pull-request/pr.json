@@ -1,17 +1,130 @@
 {
   "branch": "claude/referral-needs-a-pull-request",
   "created": "2026-12-29T00:46:23Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": "75b2fcfd9d3e67e53a5c79a9ddfdbb321970199e",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/tests/test_fork_pull_request.py:386"
+      ],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "end_line": 204,
+        "failure_scenario": "A later edit restores `origin/${BASE_BRANCH}`. In a consumer repository that has a tag named `origin/main`, which the `fetch-depth: 0` checkout fetches, git resolves the short name to `refs/tags/origin/main` ahead of `refs/remotes/origin/main`. The merge-base then comes from the tag, and `review` decides the fork's change over the wrong range. `test_the_base_is_the_merge_base_with_the_pull_requests_branch` (.github/tests/test_fork_pull_request.py:397) still passes, because its fixture at line 380 creates only the remote-tracking ref.",
+        "fingerprint": "be2ba3b2f5e3",
+        "issue": "The change to a fully qualified ref has no test that distinguishes it from the short form. The `ForkClearance.fork` fixture creates only `refs/remotes/origin/main`, with no competing ref, so `origin/main` and `refs/remotes/origin/main` resolve to the same commit and the suite passes with the fix reverted. If it regresses, a fork's referral is measured against the wrong base without an error.",
+        "origin": "introduced",
+        "path": ".github/workflows/lydite-clearance.yml",
+        "roots": [
+          5080496740
+        ],
+        "severity": "AMBER",
+        "start_line": 204
+      },
+      "fingerprint": "be2ba3b2f5e3",
+      "fix_files": [
+        ".github/tests/test_fork_pull_request.py"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 204,
+      "loses": "A base ref shortened again would pass CI.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": ".github/workflows/lydite-clearance.yml",
+      "reachable_by": ".github/tests/test_fork_pull_request.py:386",
+      "reason": "The fixture tags the fork's head as `origin/main`, so the short name resolves to the tag and the base assertion fails.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "ForkClearance.test_the_base_is_the_merge_base_with_the_pull_requests_branch",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:documented-contract",
+      "commit": "75b2fcfd9d3e67e53a5c79a9ddfdbb321970199e",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        ".github/workflows/lydite-referral-publish.yml:44"
+      ],
+      "finding": {
+        "category": "correctness:documented-contract",
+        "end_line": 46,
+        "failure_scenario": "A consumer calls lydite-referral-publish.yml on `pull_request`, requires `lydite/referral`, and enables a merge queue. Following this header, they add a `merge_group` job to their own workflow that runs `lydite clearance queue --relay <origin>`. Its OIDC token names the consumer's workflow in `job_workflow_ref`. The relay, pairing refs to contexts as lydite-clearance.yml:374-376 describes, refuses it, so no `lydite/referral` is written on the queue commit and the entry waits until it times out. Without a relay or without `id-token: write`, neither of which the header mentions, the command refuses as well (lydite.yml:238-241).",
+        "fingerprint": "b2687ab3a687",
+        "issue": "The new header tells a consumer of the split workflow to run `lydite clearance queue` \"in a job of its own ... as `lydite.yml` does\". It does not say what that job depends on: a configured relay, `id-token: write`, and a workflow identity the relay admits. The next paragraphs of this header say the relay tells jobs apart by lydite's own `job_workflow_ref`, and lydite-clearance.yml:374-376 says the relay pairs each `job_workflow_ref` to exactly one context and answers anything else with a deliberate 403. A job written in the consumer's own workflow carries the consumer's `job_workflow_ref`, not that of `lydite.yml`. If the relay applies that pairing to the queue call, the documented setup cannot publish `lydite/referral` and every merge-queue entry stalls. The relay's source is not in this tree, so its handling of the queue route is unconfirmed.",
+        "origin": "introduced",
+        "path": ".github/workflows/lydite-referral-publish.yml",
+        "roots": [
+          5080496746
+        ],
+        "severity": "AMBER",
+        "start_line": 43
+      },
+      "fingerprint": "b2687ab3a687",
+      "fix_files": [
+        ".github/workflows/lydite-referral-publish.yml"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 43,
+      "loses": "A consumer who follows the header gets a stalled queue.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": ".github/workflows/lydite-referral-publish.yml",
+      "reachable_by": ".github/workflows/lydite-referral-publish.yml:44",
+      "reason": "The relay's merge-group allowlist names `lydite.yml` at `v1` alone, so a consumer's own job is refused. The header says to call `lydite.yml` on `merge_group`.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none: a header comment",
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "57616c1f2569fc2a9eb5510f67f48af18f1e8884",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-29T00:46:23Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "4364416b538485de1644a686ac4f8b577fd53aab",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "75b2fcfd9d3e67e53a5c79a9ddfdbb321970199e"
+      ],
+      "fingerprints": [
+        "b2687ab3a687",
+        "be2ba3b2f5e3"
+      ],
+      "head_after": "75b2fcfd9d3e67e53a5c79a9ddfdbb321970199e",
+      "head_before": "57616c1f2569fc2a9eb5510f67f48af18f1e8884",
+      "pass": 1,
+      "recorded": "2026-12-29T00:46:48Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
