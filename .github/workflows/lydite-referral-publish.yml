@@ -109,8 +109,9 @@ jobs:
   referral-publish:
     name: referral publish
     # A fork's run can neither write a status nor mint an OIDC token, so
-    # `lydite-clearance.yml` decides and posts the verdict for one.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # `lydite-clearance.yml` decides and posts the verdict for one. Any other
+    # event has no pull request this checkout holds, so there is no verdict.
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

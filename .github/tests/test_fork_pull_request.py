@@ -263,9 +263,16 @@ class Publish(Case):
 
 
 class Referral(Case):
-    def test_a_run_without_a_pull_request_decides_no_referral(self):
-        condition = job(".github/workflows/lydite.yml", "referral")["if"]
-        self.assertEqual(condition, "${{ !cancelled() && github.event.pull_request }}")
+    def test_only_a_pull_request_run_decides_a_referral(self):
+        for path, name in (
+            (".github/workflows/lydite.yml", "evidence"),
+            (".github/workflows/lydite.yml", "referral"),
+            (".github/workflows/lydite-referral-publish.yml", "referral-publish"),
+        ):
+            with self.subTest(name):
+                condition = job(path, name)["if"]
+                self.assertIn("github.event_name == 'pull_request'", condition)
+                self.assertNotIn("||", condition)
 
 
 class ForkRun(Case):
