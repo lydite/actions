@@ -199,7 +199,10 @@ jobs:
         run: |
           set -euo pipefail
           verdict=0
-          args=(review --dir "${DIR}" --base-branch "${BASE_BRANCH}" \
+          # Resolved here because `review` would fetch the base branch, and this
+          # checkout holds no credential to fetch with.
+          base="$(git merge-base HEAD "origin/${BASE_BRANCH}")"
+          args=(review --dir "${DIR}" --base "${base}" \
             --publish --status-out "${RUNNER_TEMP}/lydite-status.json")
           surfaces="${RUNNER_TEMP}/referral-surfaces/referral-surfaces.json"
           if [ -f "${surfaces}" ]; then
