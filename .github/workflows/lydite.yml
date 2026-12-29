@@ -149,12 +149,12 @@ jobs:
     # Whatever that job did, because one that failed still owes the pull
     # request a verdict: without evidence the change is referred.
     #
-    # Only on `pull_request`. `review` publishes against the pull request the
-    # event names and fails without one, which on a push to the default branch is
-    # a failed run with nothing wrong. A merge-queue entry names none either, and
-    # is answered by the queue job below. `pull_request_target` names one but
-    # checks out the base, so its verdict would leave out the change.
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    # Only when the event names a pull request. `review` publishes against it and
+    # fails without one, which on a push to the default branch is a failed run
+    # with nothing wrong. A merge-queue entry names none either, and is answered
+    # by the queue job below. `pull_request_target` names one but checks out the
+    # base, so its verdict would leave out the change.
+    if: ${{ !cancelled() && github.event.pull_request && github.event_name != 'pull_request_target' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -273,7 +273,7 @@ jobs:
   # either already red there or a lost download, and costs the exemption alone.
   evidence:
     name: evidence
-    if: github.event_name == 'pull_request'
+    if: github.event.pull_request && github.event_name != 'pull_request_target'
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
